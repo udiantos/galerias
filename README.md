@@ -7,6 +7,7 @@ Aplikasi galeri Android buatan sendiri (Kotlin + Jetpack Compose). Membaca foto 
 - Grid foto + video (durasi tampil), urut tanggal, jumlah kolom 2–5
 - Viewer layar penuh: geser antar foto, cubit/ketuk dua kali untuk zoom, bagikan, info file
 - Pilih banyak item (tekan lama)
+- Total ukuran file: tampil di header daftar (Foto, Video, Favorit, Sampah, album), di kartu album, hasil pencarian/filter, dan item yang dipilih
 - Favorit
 - Album buatan sendiri (buat, ganti nama, hapus, tambah/keluarkan foto) + folder bawaan perangkat
 - Sampah: foto yang dihapus disembunyikan dan bisa dipulihkan; tombol "Urungkan" setelah menghapus

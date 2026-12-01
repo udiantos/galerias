@@ -66,6 +66,10 @@ class ViewerRequest(
     val external: Boolean = false,
 )
 
+/** Ukuran file ringkas, misalnya "45,3 GB". Sama dengan format di dialog Info. */
+fun fmtSize(ctx: android.content.Context, bytes: Long): String =
+    android.text.format.Formatter.formatShortFileSize(ctx, bytes)
+
 fun fmtDuration(ms: Long): String {
     val total = ms / 1000
     val h = total / 3600

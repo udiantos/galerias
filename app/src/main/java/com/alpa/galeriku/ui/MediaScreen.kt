@@ -288,6 +288,13 @@ fun MediaScreen(
 
     fun currentSelected(): List<MediaItem> = display.media.filter { it.id in selected }
 
+    // Total ukuran file: seluruh daftar (ikut hasil pencarian/filter) dan item yang dipilih.
+    val sizeCtx = androidx.compose.ui.platform.LocalContext.current
+    val totalSizeText = remember(display, sizeCtx) { fmtSize(sizeCtx, display.media.sumOf { it.size }) }
+    val selectedSizeText = remember(display, selected, sizeCtx) {
+        fmtSize(sizeCtx, display.media.sumOf { if (it.id in selected) it.size else 0L })
+    }
+
     fun closeSearch() {
         searching = false
         query = ""
@@ -386,7 +393,7 @@ fun MediaScreen(
     Column(Modifier.fillMaxSize()) {
         if (selecting) {
             TopAppBar(
-                title = { Text("${selected.size} dipilih") },
+                title = { Text("${selected.size} dipilih · $selectedSizeText") },
                 navigationIcon = {
                     IconButton(onClick = { selected = emptySet() }) {
                         Icon(Icons.Filled.Close, "Batal pilih")
@@ -583,9 +590,37 @@ fun MediaScreen(
             )
         }
 
-        if (subtitle != null && !searching) {
+        val filtering = searching && (query.isNotBlank() || filter != MediaFilter.ALL)
+        val infoLine: String? = when {
+            filtering -> "${display.media.size} hasil · $totalSizeText"
+            searching -> null
+            // Sampah: subtitle berisi petunjuk, jadi ukuran ditaruh di baris sendiri.
+            trashMode -> null
+            subtitle != null -> "$subtitle · $totalSizeText"
+            items.isNotEmpty() -> "${items.size} item · $totalSizeText"
+            else -> null
+        }
+        if (trashMode && !searching) {
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (items.isNotEmpty()) {
+                Text(
+                    "${items.size} item · $totalSizeText",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (infoLine != null) {
             Text(
-                subtitle,
+                infoLine,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

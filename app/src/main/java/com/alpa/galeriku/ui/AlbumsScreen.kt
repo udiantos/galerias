@@ -120,9 +120,11 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
             items(vm.orderedAlbumNames, key = { "a:$it" }) { name ->
                 val list = vm.albumItems(name)
                 val key = albumKey(name, true)
+                val bytes = remember(list) { list.sumOf { it.size } }
                 AlbumCard(
                     name = name,
                     count = list.size,
+                    bytes = bytes,
                     cover = vm.coverOf(list, key),
                     customCover = key in vm.albumCovers,
                     onClick = { onOpen(AlbumRef(name, true)) },
@@ -140,9 +142,11 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
             }
             items(vm.orderedFolders, key = { "f:${it.first}" }) { entry ->
                 val key = albumKey(entry.first, false)
+                val bytes = remember(entry.second) { entry.second.sumOf { it.size } }
                 AlbumCard(
                     name = entry.first,
                     count = entry.second.size,
+                    bytes = bytes,
                     cover = vm.coverOf(entry.second, key),
                     customCover = key in vm.albumCovers,
                     onClick = { onOpen(AlbumRef(entry.first, false)) },
@@ -191,6 +195,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
 private fun AlbumCard(
     name: String,
     count: Int,
+    bytes: Long,
     cover: MediaItem?,
     customCover: Boolean,
     onClick: () -> Unit,
@@ -244,7 +249,7 @@ private fun AlbumCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "$count item",
+                "$count item · ${fmtSize(LocalContext.current, bytes)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
