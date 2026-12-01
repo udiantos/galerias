@@ -184,9 +184,9 @@ private fun GalleryMain(vm: GalleryViewModel) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    // Halaman aktif, dan halaman utama terakhir (Foto/Video/Album) untuk tombol kembali dari Favorit/Sampah/Setelan.
-    var tab by rememberSaveable { mutableIntStateOf(Page.PHOTOS) }
-    var mainTab by rememberSaveable { mutableIntStateOf(Page.PHOTOS) }
+    // Halaman aktif, dan halaman utama terakhir (Semua/Foto/Video/Album/Sampah) untuk tombol kembali dari Favorit/Setelan.
+    var tab by rememberSaveable { mutableIntStateOf(Page.ALL) }
+    var mainTab by rememberSaveable { mutableIntStateOf(Page.ALL) }
     var expiredAsked by rememberSaveable { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var openAlbum by remember { mutableStateOf<AlbumRef?>(null) }
@@ -307,14 +307,16 @@ private fun GalleryMain(vm: GalleryViewModel) {
     BackHandler(enabled = openAlbum != null) {
         openAlbum = null
     }
-    // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Video/Album kembali ke Foto.
+    // Dari Favorit/Setelan kembali ke halaman utama; dari Foto/Video/Album/Sampah kembali ke Semua.
+    BackHandler(
+        enabled = openAlbum == null && (tab == Page.FAVORITES || tab == Page.SETTINGS),
+    ) { tab = mainTab }
     BackHandler(
         enabled = openAlbum == null &&
-            (tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS),
-    ) { tab = mainTab }
-    BackHandler(enabled = openAlbum == null && (tab == Page.VIDEOS || tab == Page.ALBUMS)) {
-        tab = Page.PHOTOS
-        mainTab = Page.PHOTOS
+            (tab == Page.PHOTOS || tab == Page.VIDEOS || tab == Page.ALBUMS || tab == Page.TRASH),
+    ) {
+        tab = Page.ALL
+        mainTab = Page.ALL
     }
 
     val pageNav = PageNav(
@@ -343,14 +345,23 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         onBack = { openAlbum = null },
                         onRenamed = { openAlbum = AlbumRef(it, true) },
                     )
-                    tab == Page.PHOTOS -> MediaScreen(
-                        title = "Foto",
+                    tab == Page.ALL -> MediaScreen(
+                        title = "Galeriku",
                         items = vm.visible,
                         vm = vm,
                         actions = actions,
                         nav = pageNav,
                         subtitle = if (vm.loaded) "${vm.visible.size} item" else null,
                         emptyText = if (vm.loaded) "Belum ada foto atau video" else "Memuat…",
+                    )
+                    tab == Page.PHOTOS -> MediaScreen(
+                        title = "Foto",
+                        items = vm.photoItems,
+                        vm = vm,
+                        actions = actions,
+                        nav = pageNav,
+                        subtitle = if (vm.loaded) "${vm.photoItems.size} foto" else null,
+                        emptyText = if (vm.loaded) "Belum ada foto" else "Memuat…",
                     )
                     tab == Page.VIDEOS -> MediaScreen(
                         title = "Video",
@@ -376,7 +387,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         vm = vm,
                         actions = actions,
                         trashMode = true,
-                        onBack = { tab = mainTab },
+                        nav = pageNav,
                         subtitle = if (vm.trashItems.isNotEmpty()) {
                             "Item di sini hanya disembunyikan. Pulihkan atau hapus permanen."
                         } else {

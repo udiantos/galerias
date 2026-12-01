@@ -124,7 +124,7 @@ sealed class GridEntry {
     abstract val month: String
 }
 
-class HeaderEntry(val label: String, override val month: String, dayKey: Long) : GridEntry() {
+class HeaderEntry(val label: String, val count: Int, override val month: String, dayKey: Long) : GridEntry() {
     override val key: Any = "h$dayKey"
 }
 
@@ -211,6 +211,11 @@ private fun buildDisplay(
         val same = DateTimeFormatter.ofPattern("EEEE, d MMM", locale)
         val other = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
         val monthFmt = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+        val perDay = HashMap<Long, Int>()
+        for (m in list) {
+            val k = Instant.ofEpochMilli(m.takenMs).atZone(zone).toLocalDate().toEpochDay()
+            perDay[k] = (perDay[k] ?: 0) + 1
+        }
         var lastDay = Long.MIN_VALUE
         var lastMonth = -1
         var month = ""
@@ -224,7 +229,7 @@ private fun buildDisplay(
                     lastMonth = mk
                     month = monthFmt.format(d)
                 }
-                entries.add(HeaderEntry(dayLabel(d, today, same, other), month, day))
+                entries.add(HeaderEntry(dayLabel(d, today, same, other), perDay[day] ?: 0, month, day))
             }
             entries.add(MediaEntry(m, i, month))
         }
@@ -585,7 +590,13 @@ fun MediaScreen(
                             }
                         }
                     }
-                    if (nav != null) PageMoreMenu(nav)
+                    if (nav != null) {
+                        PageMoreMenu(
+                            nav,
+                            columns = vm.settings.columns,
+                            onColumns = { c -> vm.updateSettings { it.copy(columns = c) } },
+                        )
+                    }
                 },
             )
         }
@@ -716,7 +727,7 @@ fun MediaScreen(
                         contentType = { if (it is HeaderEntry) 0 else 1 },
                     ) { entry ->
                         when (entry) {
-                            is HeaderEntry -> DateHeader(entry.label)
+                            is HeaderEntry -> DateHeader(entry.label, entry.count)
                             is MediaEntry -> {
                                 val item = entry.item
                                 Thumb(
@@ -749,15 +760,25 @@ fun MediaScreen(
 }
 
 @Composable
-private fun DateHeader(label: String) {
-    Text(
-        label,
+private fun DateHeader(label: String, count: Int) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 12.dp),
-        style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-        fontWeight = FontWeight.SemiBold,
-    )
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            " - $count item",
+            modifier = Modifier.padding(bottom = 1.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /**

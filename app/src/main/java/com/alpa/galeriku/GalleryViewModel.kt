@@ -61,6 +61,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         media.filter { it.id !in trash }
     }
 
+    val photoItems: List<MediaItem> by derivedStateOf {
+        visible.filter { !it.isVideo }
+    }
+
     val videoItems: List<MediaItem> by derivedStateOf {
         visible.filter { it.isVideo }
     }
