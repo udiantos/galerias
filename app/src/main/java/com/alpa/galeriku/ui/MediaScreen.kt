@@ -261,6 +261,7 @@ fun MediaScreen(
     subtitle: String? = null,
     emptyText: String = "Belum ada foto",
     onBack: (() -> Unit)? = null,
+    nav: PageNav? = null,
     topActions: @Composable RowScope.() -> Unit = {},
 ) {
     var selected by remember { mutableStateOf(setOf<Long>()) }
@@ -530,7 +531,7 @@ fun MediaScreen(
             )
         } else {
             TopAppBar(
-                title = { Text(title) },
+                title = { if (nav != null) PageTitle(title, nav) else Text(title) },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
@@ -577,6 +578,7 @@ fun MediaScreen(
                             }
                         }
                     }
+                    if (nav != null) PageMoreMenu(nav)
                 },
             )
         }

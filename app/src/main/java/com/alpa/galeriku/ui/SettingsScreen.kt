@@ -14,7 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -29,11 +33,20 @@ import com.alpa.galeriku.GalleryViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: GalleryViewModel) {
+fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
     val s = vm.settings
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Setelan") })
+        TopAppBar(
+            title = { Text("Setelan") },
+            navigationIcon = {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali")
+                    }
+                }
+            },
+        )
 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             SectionHeader("Saat menghapus foto")

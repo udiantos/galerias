@@ -49,16 +49,17 @@ import com.alpa.galeriku.data.MediaItem
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlbumsScreen(vm: GalleryViewModel, onOpen: (AlbumRef) -> Unit) {
+fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) -> Unit) {
     var creating by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("Album") },
+            title = { if (nav != null) PageTitle("Album", nav) else Text("Album") },
             actions = {
                 IconButton(onClick = { creating = true }) {
                     Icon(Icons.Filled.Add, "Album baru")
                 }
+                if (nav != null) PageMoreMenu(nav)
             },
         )
 

@@ -151,21 +151,15 @@ private class FolderOp(val items: List<MediaItem>, val move: Boolean)
 
 private class PendingWrite(val items: List<MediaItem>, val dest: String?, val newName: String?)
 
-private val tabs = listOf(
-    "Foto" to Icons.Filled.PhotoLibrary,
-    "Album" to Icons.Filled.PhotoAlbum,
-    "Favorit" to Icons.Filled.Favorite,
-    "Sampah" to Icons.Filled.Delete,
-    "Setelan" to Icons.Filled.Settings,
-)
-
 @Composable
 private fun GalleryMain(vm: GalleryViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Halaman aktif, dan halaman utama terakhir (Foto/Video/Album) untuk tombol kembali dari Favorit/Sampah/Setelan.
+    var tab by rememberSaveable { mutableIntStateOf(Page.PHOTOS) }
+    var mainTab by rememberSaveable { mutableIntStateOf(Page.PHOTOS) }
     var expiredAsked by rememberSaveable { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var openAlbum by remember { mutableStateOf<AlbumRef?>(null) }
@@ -286,10 +280,26 @@ private fun GalleryMain(vm: GalleryViewModel) {
     BackHandler(enabled = openAlbum != null) {
         openAlbum = null
     }
+    // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Video/Album kembali ke Foto.
+    BackHandler(
+        enabled = openAlbum == null &&
+            (tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS),
+    ) { tab = mainTab }
+    BackHandler(enabled = openAlbum == null && (tab == Page.VIDEOS || tab == Page.ALBUMS)) {
+        tab = Page.PHOTOS
+        mainTab = Page.PHOTOS
+    }
 
-    val barVisible = openAlbum == null
-    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomInset = if (barVisible) navInset + FloatingBarHeight else navInset
+    val pageNav = PageNav(
+        current = tab,
+        onSelect = { page ->
+            mainTab = page
+            tab = page
+        },
+        onOpen = { page -> tab = page },
+    )
+
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(Modifier.fillMaxSize()) {
       CompositionLocalProvider(LocalBottomInset provides bottomInset) {
@@ -306,28 +316,40 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         onBack = { openAlbum = null },
                         onRenamed = { openAlbum = AlbumRef(it, true) },
                     )
-                    tab == 0 -> MediaScreen(
+                    tab == Page.PHOTOS -> MediaScreen(
                         title = "Foto",
                         items = vm.visible,
                         vm = vm,
                         actions = actions,
+                        nav = pageNav,
                         subtitle = if (vm.loaded) "${vm.visible.size} item" else null,
                         emptyText = if (vm.loaded) "Belum ada foto atau video" else "Memuat…",
                     )
-                    tab == 1 -> AlbumsScreen(vm) { openAlbum = it }
-                    tab == 2 -> MediaScreen(
+                    tab == Page.VIDEOS -> MediaScreen(
+                        title = "Video",
+                        items = vm.videoItems,
+                        vm = vm,
+                        actions = actions,
+                        nav = pageNav,
+                        subtitle = if (vm.loaded) "${vm.videoItems.size} video" else null,
+                        emptyText = if (vm.loaded) "Belum ada video" else "Memuat…",
+                    )
+                    tab == Page.ALBUMS -> AlbumsScreen(vm, nav = pageNav) { openAlbum = it }
+                    tab == Page.FAVORITES -> MediaScreen(
                         title = "Favorit",
                         items = vm.favoriteItems,
                         vm = vm,
                         actions = actions,
+                        onBack = { tab = mainTab },
                         emptyText = "Belum ada favorit. Buka foto lalu ketuk ikon hati.",
                     )
-                    tab == 3 -> MediaScreen(
+                    tab == Page.TRASH -> MediaScreen(
                         title = "Sampah",
                         items = vm.trashItems,
                         vm = vm,
                         actions = actions,
                         trashMode = true,
+                        onBack = { tab = mainTab },
                         subtitle = if (vm.trashItems.isNotEmpty()) {
                             "Item di sini hanya disembunyikan. Pulihkan atau hapus permanen."
                         } else {
@@ -342,27 +364,18 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             }
                         },
                     )
-                    else -> SettingsScreen(vm)
+                    else -> SettingsScreen(vm, onBack = { tab = mainTab })
                 }
             }
         }
       }
-
-        if (barVisible) {
-            FloatingNavBar(
-                tabs = tabs,
-                selected = tab,
-                onSelect = { tab = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
 
         PillSnackbarHost(
             hostState = snackbar,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 88.dp),
+                .padding(bottom = 24.dp),
         )
 
         viewer?.let { request ->
