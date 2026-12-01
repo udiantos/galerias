@@ -61,6 +61,37 @@ class LocalStore(context: Context) {
         sp.edit().putString("trash", obj.toString()).apply()
     }
 
+    // ---- Urutan album (daftar kunci "a:nama" / "f:nama") ----
+    fun loadAlbumOrder(): List<String> = try {
+        val arr = JSONArray(sp.getString("album_order", "[]") ?: "[]")
+        List(arr.length()) { arr.getString(it) }
+    } catch (e: Exception) {
+        Log.w("LocalStore", "Gagal membaca urutan album", e)
+        emptyList()
+    }
+
+    fun saveAlbumOrder(value: List<String>) {
+        sp.edit().putString("album_order", JSONArray(value).toString()).apply()
+    }
+
+    // ---- Sampul album (kunci album -> id media) ----
+    fun loadAlbumCovers(): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        try {
+            val obj = JSONObject(sp.getString("album_covers", "{}") ?: "{}")
+            for (key in obj.keys()) out[key] = obj.getLong(key)
+        } catch (e: Exception) {
+            Log.w("LocalStore", "Gagal membaca sampul album", e)
+        }
+        return out
+    }
+
+    fun saveAlbumCovers(value: Map<String, Long>) {
+        val obj = JSONObject()
+        for ((k, id) in value) obj.put(k, id)
+        sp.edit().putString("album_covers", obj.toString()).apply()
+    }
+
     // ---- Pengaturan ----
     fun loadSettings(): AppSettings = AppSettings(
         permanentDelete = sp.getBoolean("perm_delete", false),

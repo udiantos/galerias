@@ -1,6 +1,20 @@
 package com.alpa.galeriku.ui
 
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.time.LocalDate
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,6 +49,61 @@ import com.alpa.galeriku.GalleryViewModel
 @Composable
 fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
     val s = vm.settings
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val json = vm.exportBackup()
+                    val out = ctx.contentResolver.openOutputStream(uri, "wt")
+                        ?: return@withContext false
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            toast(if (ok) "Cadangan disimpan" else "Gagal menyimpan cadangan")
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            if (!vm.loaded) {
+                toast("Tunggu galeri selesai dimuat, lalu coba lagi")
+                return@launch
+            }
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        ?: throw IOException("tidak bisa membaca file")
+                }
+                val skipped = vm.importBackup(text)
+                toast(
+                    "Cadangan dipulihkan" +
+                        if (skipped > 0) " ($skipped item tidak ditemukan di perangkat ini)" else ""
+                )
+            } catch (e: Exception) {
+                toast("File cadangan tidak valid")
+            }
+        }
+    }
+
+    val version = remember {
+        try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+        } catch (e: Exception) {
+            null
+        } ?: ""
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -137,9 +206,48 @@ fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            SectionHeader("Album")
+            Text(
+                "Urutan dan sampul album diatur dari tab Album. Di sini kamu bisa mengembalikannya ke bawaan.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = { vm.resetAlbumOrder() },
+                    enabled = vm.albumOrder.isNotEmpty(),
+                ) { Text("Reset urutan") }
+                TextButton(
+                    onClick = { vm.resetAlbumCovers() },
+                    enabled = vm.albumCovers.isNotEmpty(),
+                ) { Text("Reset sampul") }
+            }
+
+            SectionHeader("Cadangan data")
+            Text(
+                "Simpan favorit, album, isi sampah, urutan dan sampul album, serta setelan ke satu file. " +
+                    "Foto aslinya tidak ikut disalin. Saat dipulihkan, favorit, album, dan sampah " +
+                    "digabung dengan data yang ada; setelan, urutan, dan sampul dari file menggantikan.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = {
+                    exportLauncher.launch("galeriku-cadangan-${LocalDate.now()}.json")
+                }) { Text("Simpan ke file") }
+                OutlinedButton(onClick = {
+                    importLauncher.launch(arrayOf("*/*"))
+                }) { Text("Pulihkan dari file") }
+            }
+
             SectionHeader("Tentang")
             Text(
-                "Galeriku 1.1\nTidak ada data yang dikirim ke internet. Semua favorit, album, dan " +
+                "Galeriku $version\nTidak ada data yang dikirim ke internet. Semua favorit, album, dan " +
                     "sampah disimpan di perangkatmu saja.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall,

@@ -64,6 +64,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.alpa.galeriku.GalleryViewModel
+import com.alpa.galeriku.data.ExternalMedia
+import com.alpa.galeriku.data.ExternalRequest
 import com.alpa.galeriku.data.FileOps
 import com.alpa.galeriku.data.MediaItem
 import kotlinx.coroutines.Dispatchers
@@ -83,9 +85,17 @@ private fun hasAccess(ctx: Context): Boolean =
     }
 
 @Composable
-fun GalleryRoot(vm: GalleryViewModel) {
+fun GalleryRoot(
+    vm: GalleryViewModel,
+    external: ExternalRequest? = null,
+    onExternalDone: () -> Unit = {},
+) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(hasAccess(context)) }
+    // File dari "Buka dengan": ditampilkan sendiri, tanpa memuat seluruh galeri.
+    val externalItem = remember(external) {
+        external?.let { ExternalMedia.resolve(context, it.uri, it.mime) }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -96,16 +106,33 @@ fun GalleryRoot(vm: GalleryViewModel) {
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         granted = hasAccess(context)
-        if (granted) vm.refresh()
+        if (granted && externalItem == null) vm.refresh()
     }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        if (granted) {
-            GalleryMain(vm)
-        } else {
-            PermissionScreen(onGrant = { permissionLauncher.launch(mediaPermissions()) })
+        when {
+            externalItem != null -> ExternalViewer(vm, externalItem, onExternalDone)
+            granted -> GalleryMain(vm)
+            else -> PermissionScreen(onGrant = { permissionLauncher.launch(mediaPermissions()) })
         }
     }
+}
+
+@Composable
+private fun ExternalViewer(vm: GalleryViewModel, item: MediaItem, onDone: () -> Unit) {
+    val noop = remember {
+        GalleryActions(
+            open = { _, _, _ -> },
+            delete = {},
+            deleteForever = {},
+            addToAlbum = {},
+            move = {},
+            copy = {},
+            rename = {},
+        )
+    }
+    val request = remember(item) { ViewerRequest(listOf(item), 0, false, external = true) }
+    ViewerScreen(req = request, vm = vm, actions = noop, onClose = onDone)
 }
 
 @Composable

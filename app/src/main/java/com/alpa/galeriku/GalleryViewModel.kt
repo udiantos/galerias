@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alpa.galeriku.data.AppSettings
+import com.alpa.galeriku.data.Backup
+import com.alpa.galeriku.data.BackupData
 import com.alpa.galeriku.data.LocalStore
 import com.alpa.galeriku.data.MediaItem
 import com.alpa.galeriku.data.MediaRepository
@@ -19,6 +21,9 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executors
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Kunci unik album untuk urutan dan sampul: "a:" = album buatan sendiri, "f:" = folder perangkat. */
+fun albumKey(name: String, custom: Boolean): String = (if (custom) "a:" else "f:") + name
 
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -43,6 +48,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     var trash by mutableStateOf<Map<Long, Long>>(store.loadTrash())
         private set
     var settings by mutableStateOf(store.loadSettings())
+        private set
+    var albumOrder by mutableStateOf<List<String>>(store.loadAlbumOrder())
+        private set
+    var albumCovers by mutableStateOf<Map<String, Long>>(store.loadAlbumCovers())
         private set
 
     /** id media yang sedang menunggu konfirmasi hapus permanen dari sistem Android. */
@@ -70,6 +79,24 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             .groupBy { it.folder.ifBlank { "Lainnya" } }
             .toList()
             .sortedByDescending { it.second.size }
+    }
+
+    /** Urutan sesuai pilihan pengguna; yang belum pernah diatur ikut di belakang dengan urutan bawaan. */
+    private fun <T> ordered(items: List<T>, prefix: String, nameOf: (T) -> String): List<T> {
+        if (albumOrder.isEmpty()) return items
+        val pos = HashMap<String, Int>()
+        albumOrder.forEachIndexed { i, k -> pos[k] = i }
+        return items.withIndex()
+            .sortedWith(compareBy<IndexedValue<T>>({ pos[prefix + nameOf(it.value)] ?: Int.MAX_VALUE }, { it.index }))
+            .map { it.value }
+    }
+
+    val orderedAlbumNames: List<String> by derivedStateOf {
+        ordered(albums.keys.toList(), "a:") { it }
+    }
+
+    val orderedFolders: List<Pair<String, List<MediaItem>>> by derivedStateOf {
+        ordered(folders, "f:") { it.first }
     }
 
     // ---------------- Memuat ----------------
@@ -115,6 +142,11 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         if (a != albums) {
             albums = a
             run { val v = a; persist { store.saveAlbums(v) } }
+        }
+        val c = albumCovers.filterValues { it in ids }
+        if (c.size != albumCovers.size) {
+            albumCovers = c
+            saveAlbumMeta()
         }
     }
 
@@ -167,12 +199,75 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         if (new in albums) return false
         albums = albums.entries.associate { (if (it.key == old) new else it.key) to it.value }
         run { val v = albums; persist { store.saveAlbums(v) } }
+        // Urutan dan sampul ikut pindah ke nama baru.
+        albumOrder = albumOrder.map { if (it == "a:$old") "a:$new" else it }
+        albumCovers[albumKey(old, true)]?.let { id ->
+            albumCovers = (albumCovers - albumKey(old, true)) + (albumKey(new, true) to id)
+        }
+        saveAlbumMeta()
         return true
     }
 
     fun deleteAlbum(name: String) {
         albums = albums - name
         run { val v = albums; persist { store.saveAlbums(v) } }
+        albumOrder = albumOrder - albumKey(name, true)
+        albumCovers = albumCovers - albumKey(name, true)
+        saveAlbumMeta()
+    }
+
+    // ---------------- Urutan dan sampul album ----------------
+
+    private fun saveAlbumMeta() {
+        val o = albumOrder
+        val c = albumCovers
+        persist {
+            store.saveAlbumOrder(o)
+            store.saveAlbumCovers(c)
+        }
+    }
+
+    /** Geser satu album naik (delta -1) atau turun (delta +1) di dalam bagiannya. */
+    fun moveAlbum(custom: Boolean, name: String, delta: Int) {
+        val a = orderedAlbumNames.toMutableList()
+        val f = orderedFolders.map { it.first }.toMutableList()
+        val list = if (custom) a else f
+        val i = list.indexOf(name)
+        val j = i + delta
+        if (i < 0 || j !in list.indices) return
+        val tmp = list[i]
+        list[i] = list[j]
+        list[j] = tmp
+        albumOrder = a.map { "a:$it" } + f.map { "f:$it" }
+        saveAlbumMeta()
+    }
+
+    fun resetAlbumOrder() {
+        albumOrder = emptyList()
+        saveAlbumMeta()
+    }
+
+    /** Sampul yang dipakai: pilihan pengguna (kalau masih ada di album), kalau tidak foto pertama. */
+    fun coverOf(items: List<MediaItem>, key: String): MediaItem? {
+        val id = albumCovers[key]
+        if (id != null) items.firstOrNull { it.id == id }?.let { return it }
+        return items.firstOrNull()
+    }
+
+    fun setAlbumCover(key: String, mediaId: Long) {
+        albumCovers = albumCovers + (key to mediaId)
+        saveAlbumMeta()
+    }
+
+    fun clearAlbumCover(key: String) {
+        if (key !in albumCovers) return
+        albumCovers = albumCovers - key
+        saveAlbumMeta()
+    }
+
+    fun resetAlbumCovers() {
+        albumCovers = emptyMap()
+        saveAlbumMeta()
     }
 
     // ---------------- Sampah ----------------
@@ -217,5 +312,38 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         settings = transform(settings)
         run { val v = settings; persist { store.saveSettings(v) } }
+    }
+
+    // ---------------- Cadangan ----------------
+
+    fun exportBackup(): String = Backup.toJson(
+        BackupData(favorites, albums, trash, settings, albumOrder, albumCovers),
+        media,
+    )
+
+    /**
+     * Menggabungkan isi file cadangan ke data sekarang (favorit, album, dan sampah digabung;
+     * setelan, urutan, dan sampul dari file menggantikan). Mengembalikan jumlah item yang
+     * tidak ditemukan di perangkat ini. Melempar exception kalau file tidak valid.
+     */
+    suspend fun importBackup(json: String): Int {
+        val parsed = withContext(Dispatchers.Default) { Backup.fromJson(json, media) }
+        val d = parsed.data
+
+        favorites = favorites + d.favorites
+        val merged = albums.toMutableMap()
+        for ((name, ids) in d.albums) merged[name] = ((merged[name] ?: emptyList()) + ids).distinct()
+        albums = merged
+        trash = d.trash + trash
+        d.settings?.let { settings = it }
+        if (d.albumOrder.isNotEmpty()) albumOrder = d.albumOrder
+        albumCovers = albumCovers + d.albumCovers
+
+        run { val v = favorites; persist { store.saveFavorites(v) } }
+        run { val v = albums; persist { store.saveAlbums(v) } }
+        run { val v = trash; persist { store.saveTrash(v) } }
+        run { val v = settings; persist { store.saveSettings(v) } }
+        saveAlbumMeta()
+        return parsed.skipped
     }
 }

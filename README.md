@@ -12,7 +12,11 @@ Aplikasi galeri Android buatan sendiri (Kotlin + Jetpack Compose). Membaca foto 
 - Sampah: foto yang dihapus disembunyikan dan bisa dipulihkan; tombol "Urungkan" setelah menghapus
 - Setelan hapus: **pindahkan ke sampah** atau **hapus permanen**
 - Tawaran hapus permanen otomatis untuk sampah yang sudah lewat 7 / 30 / 60 hari (atau manual)
-- Tema terang / gelap / ikut sistem
+- Tema terang / gelap / AMOLED / ikut sistem
+- Viewer: ketuk dua kali atau cubit untuk zoom tepat di titik jari, geser ke bawah untuk menutup, geser ke atas untuk info
+- Muncul di menu "Buka dengan" untuk foto dan video dari aplikasi lain (file manager, chat, dll.)
+- Album: atur urutan, ganti sampul (tekan lama album), dan reset ke bawaan kapan saja
+- Cadangan: simpan/pulihkan favorit, album, sampah, urutan, sampul, dan setelan ke file JSON
 
 ## Cara mendapatkan APK (tanpa Android Studio)
 
@@ -35,7 +39,7 @@ Hasil: `app/build/outputs/apk/debug/app-release.apk`
 ## Catatan
 
 - Butuh Android 11 (API 30) ke atas.
-- APK yang dihasilkan adalah build debug (ditandatangani kunci debug), cukup untuk dipasang di HP sendiri.
+- APK yang dihasilkan adalah build release yang ditandatangani dengan `app/galeriku.keystore`, jadi update bisa menimpa versi lama.
 - "Sampah" bersifat di dalam aplikasi: file asli tetap ada di HP sampai dihapus permanen, jadi aplikasi galeri lain masih bisa menampilkannya.
 - Penghapusan permanen selalu memunculkan dialog konfirmasi dari Android. Itu aturan sistem, tidak bisa dilewati.
 - Favorit, album, dan sampah disimpan lokal di aplikasi. Kalau aplikasi di-uninstall, data itu hilang (foto aslinya tidak).

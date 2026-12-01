@@ -58,7 +58,13 @@ class GalleryActions(
 
 class AlbumRef(val name: String, val custom: Boolean)
 
-class ViewerRequest(val items: List<MediaItem>, val index: Int, val trash: Boolean)
+/** [external] = file dibuka dari aplikasi lain (Buka dengan): hanya bagikan dan info. */
+class ViewerRequest(
+    val items: List<MediaItem>,
+    val index: Int,
+    val trash: Boolean,
+    val external: Boolean = false,
+)
 
 fun fmtDuration(ms: Long): String {
     val total = ms / 1000

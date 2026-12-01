@@ -8,6 +8,14 @@ import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -103,7 +111,11 @@ fun ViewerScreen(
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val thresholdPx = with(LocalDensity.current) { 100.dp.toPx() }
     var list by remember { mutableStateOf(req.items) }
+    // Seberapa jauh layar digeser vertikal (tutup / info).
+    var dragY by remember { mutableFloatStateOf(0f) }
     val pager = rememberPagerState(
         initialPage = req.index.coerceIn(0, (req.items.size - 1).coerceAtLeast(0))
     ) { list.size }
@@ -116,6 +128,7 @@ fun ViewerScreen(
 
     // Sinkronkan daftar dengan keadaan terbaru (misal setelah dihapus / dibuang ke sampah / dipulihkan).
     LaunchedEffect(vm.media, vm.trash) {
+        if (req.external) return@LaunchedEffect
         val media = vm.media
         val trash = vm.trash
         val current = list
@@ -135,30 +148,57 @@ fun ViewerScreen(
     val item = list[pager.currentPage.coerceIn(0, list.lastIndex)]
 
     val bgWhite = vm.settings.viewerBg == 1
+    val bgBase = if (bgWhite) Color.White else Color.Black
+    // Makin jauh digeser ke bawah, latar makin transparan.
+    val bgAlpha = 1f - (dragY.coerceAtLeast(0f) / (thresholdPx * 6f)).coerceIn(0f, 0.7f)
 
-    Box(Modifier.fillMaxSize().background(if (bgWhite) Color.White else Color.Black)) {
+    fun settle() {
+        scope.launch { animate(dragY, 0f, animationSpec = tween(180)) { v, _ -> dragY = v } }
+    }
+
+    Box(Modifier.fillMaxSize().background(bgBase.copy(alpha = bgAlpha))) {
         HorizontalPager(
             state = pager,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer { translationY = dragY },
             userScrollEnabled = !zoomed,
             key = { index -> list.getOrNull(index)?.id ?: "x$index" },
         ) { page ->
             val m = list.getOrNull(page)
             if (m != null) {
-                if (m.isVideo) {
-                    VideoPage(m, onTap = { showBars = !showBars })
-                } else {
-                    ZoomableImage(
-                        uri = m.uri,
-                        onTap = { showBars = !showBars },
-                        onZoomed = { zoomed = it },
-                    )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .swipeVertical(
+                            enabled = !zoomed,
+                            // Ke atas digeser lebih berat supaya terasa "menarik" panel info.
+                            onDrag = { total -> dragY = if (total < 0f) total * 0.4f else total },
+                            onEnd = { total ->
+                                when {
+                                    total > thresholdPx -> onClose()
+                                    total < -thresholdPx -> {
+                                        showInfo = true
+                                        settle()
+                                    }
+                                    else -> settle()
+                                }
+                            },
+                        ),
+                ) {
+                    if (m.isVideo) {
+                        VideoPage(m, onTap = { showBars = !showBars })
+                    } else {
+                        ZoomableImage(
+                            uri = m.uri,
+                            onTap = { showBars = !showBars },
+                            onZoomed = { zoomed = it },
+                        )
+                    }
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = showBars,
+            visible = showBars && abs(dragY) < 1f,
             modifier = Modifier.align(Alignment.TopCenter),
             enter = fadeIn(),
             exit = fadeOut(),
@@ -176,15 +216,18 @@ fun ViewerScreen(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        formatDate(item.takenMs),
+                        if (item.takenMs > 0) formatDate(item.takenMs) else item.name,
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
                     )
-                    Text(
-                        "${pager.currentPage + 1} / ${list.size}",
-                        color = Color.White.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    if (!req.external) {
+                        Text(
+                            "${pager.currentPage + 1} / ${list.size}",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
                 IconButton(onClick = {
                     vm.updateSettings { it.copy(viewerBg = if (it.viewerBg == 1) 0 else 1) }
@@ -195,7 +238,7 @@ fun ViewerScreen(
         }
 
         AnimatedVisibility(
-            visible = showBars,
+            visible = showBars && abs(dragY) < 1f,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(),
             exit = fadeOut(),
@@ -208,7 +251,10 @@ fun ViewerScreen(
                     .padding(8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                if (req.trash) {
+                if (req.external) {
+                    BarButton(Icons.Filled.Share, "Bagikan") { shareItem(ctx, item) }
+                    BarButton(Icons.Filled.Info, "Info") { showInfo = true }
+                } else if (req.trash) {
                     BarButton(Icons.Filled.Restore, "Pulihkan") { vm.restore(listOf(item)) }
                     BarButton(Icons.Filled.Info, "Info") { showInfo = true }
                     BarButton(Icons.Filled.DeleteForever, "Hapus") { actions.deleteForever(listOf(item)) }
@@ -287,13 +333,62 @@ private fun VideoPage(item: MediaItem, onTap: () -> Unit) {
     }
 }
 
-/** Gambar dengan cubit-untuk-zoom, geser saat di-zoom, dan ketuk dua kali. */
+/**
+ * Geser vertikal satu jari. [onDrag] menerima total geseran sejak mulai (px, negatif = ke atas),
+ * [onEnd] dipanggil saat jari diangkat (total geseran) atau 0 kalau dibatalkan.
+ * Geseran horizontal dan multi-touch dibiarkan untuk pager dan zoom.
+ */
+private fun Modifier.swipeVertical(
+    enabled: Boolean,
+    onDrag: (Float) -> Unit,
+    onEnd: (Float) -> Unit,
+): Modifier = if (!enabled) this else pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val slop = viewConfiguration.touchSlop
+        var dx = 0f
+        var dy = 0f
+        var active = false
+        var released = false
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.changes.size > 1) break
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                released = true
+                break
+            }
+            if (change.isConsumed && !active) break
+            val d = change.positionChange()
+            dx += d.x
+            dy += d.y
+            if (!active) {
+                if (abs(dx) > slop && abs(dx) > abs(dy)) break
+                if (abs(dy) > slop && abs(dy) > abs(dx)) active = true
+            }
+            if (active) {
+                change.consume()
+                onDrag(dy)
+            }
+        }
+        if (active) onEnd(if (released) dy else 0f)
+    }
+}
+
+/** Gambar dengan cubit-untuk-zoom (mengikuti titik jari), geser saat di-zoom, dan ketuk dua kali di titik ketukan. */
 @Composable
 private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
+
+    // Batasi geseran supaya tepi gambar tidak lepas dari layar.
+    fun clampOffset(o: Offset, s: Float): Offset {
+        val maxX = box.width * (s - 1f) / 2f
+        val maxY = box.height * (s - 1f) / 2f
+        return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
+    }
 
     Box(
         Modifier
@@ -302,12 +397,16 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onTap() },
-                    onDoubleTap = {
+                    onDoubleTap = { tap ->
                         if (scale > 1f) {
                             scale = 1f
                             offset = Offset.Zero
                         } else {
-                            scale = 2.5f
+                            val target = 2.5f
+                            val center = Offset(box.width / 2f, box.height / 2f)
+                            // Titik yang diketuk tetap berada di bawah jari setelah di-zoom.
+                            offset = clampOffset((center - tap) * (target - 1f), target)
+                            scale = target
                         }
                         onZoomed(scale > 1f)
                     },
@@ -318,16 +417,18 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
                     awaitFirstDown(requireUnconsumed = false)
                     do {
                         val event = awaitPointerEvent()
-                        val zoom = event.calculateZoom()
-                        val pan = event.calculatePan()
                         if (event.changes.size > 1 || scale > 1f) {
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            val maxX = box.width * (scale - 1f) / 2f
-                            val maxY = box.height * (scale - 1f) / 2f
-                            offset = Offset(
-                                (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                (offset.y + pan.y).coerceIn(-maxY, maxY),
-                            )
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val center = Offset(box.width / 2f, box.height / 2f)
+                            val centroid = event.calculateCentroid(useCurrent = false)
+                                .let { if (it.isSpecified) it else center }
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            val ratio = newScale / scale
+                            // Zoom berpusat di antara dua jari, lalu ikuti geseran.
+                            val zoomed = (centroid - center) - ((centroid - center) - offset) * ratio
+                            offset = clampOffset(zoomed + pan, newScale)
+                            scale = newScale
                             onZoomed(scale > 1f)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
