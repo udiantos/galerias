@@ -16,6 +16,7 @@ class MediaRepository(private val context: Context) {
                 MediaStore.Files.FileColumns.MEDIA_TYPE,
                 MediaStore.MediaColumns.DATE_TAKEN,
                 MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.DATE_MODIFIED,
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.WIDTH,
                 MediaStore.MediaColumns.HEIGHT,
@@ -41,6 +42,7 @@ class MediaRepository(private val context: Context) {
                 val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
                 val iTaken = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
                 val iAdded = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                val iMod = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
                 val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
                 val iW = c.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
                 val iH = c.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
@@ -71,6 +73,8 @@ class MediaRepository(private val context: Context) {
                             durationMs = if (video) c.getLong(iDur) else 0L,
                             folder = c.getString(iBucket) ?: "",
                             relativePath = c.getString(iRel) ?: "",
+                            addedMs = added * 1000L,
+                            modifiedMs = c.getLong(iMod) * 1000L,
                         )
                     )
                 }

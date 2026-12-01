@@ -17,6 +17,9 @@ data class MediaItem(
     val folder: String,
     /** Contoh: "Pictures/Screenshots/" */
     val relativePath: String = "",
+    /** Kapan file ditambahkan / terakhir diubah (ms). 0 kalau tidak diketahui. */
+    val addedMs: Long = 0L,
+    val modifiedMs: Long = 0L,
 )
 
 data class AppSettings(
@@ -32,4 +35,8 @@ data class AppSettings(
     val viewerBg: Int = 0,
     /** Aksi geser ke atas di penampil: 0 = info, 1 = hapus, 2 = favorit, 3 = bagikan, 4 = album, 5 = tidak ada */
     val viewerSwipeUp: Int = 0,
+    /** Urutan halaman Album: 0 = default (urutan atur sendiri), 1 = terakhir diubah, 2 = terakhir ditambahkan, 3 = jumlah item, 4 = ukuran, 5 = nama */
+    val albumSortBy: Int = 0,
+    /** True = urutan dibalik dari bentuk aslinya (terbaru -> terlama, terbanyak -> tersedikit, dst.) */
+    val albumSortReverse: Boolean = false,
 )

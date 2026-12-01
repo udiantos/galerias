@@ -103,6 +103,36 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         ordered(folders, "f:") { it.first }
     }
 
+    /**
+     * Daftar yang ditampilkan di halaman Album: [orderedAlbumNames] / [orderedFolders] (urutan
+     * default = hasil atur sendiri) lalu diurutkan sesuai pilihan di menu urut. Mode "default"
+     * memakai urutan atur sendiri apa adanya; urutan atur sendiri tidak berubah oleh mode lain.
+     */
+    private fun <T> sortedForDisplay(
+        list: List<T>,
+        nameOf: (T) -> String,
+        itemsOf: (T) -> List<MediaItem>,
+    ): List<T> {
+        val by = settings.albumSortBy
+        val sorted = when (by) {
+            1 -> list.sortedByDescending { e -> itemsOf(e).maxOfOrNull { it.modifiedMs } ?: 0L }
+            2 -> list.sortedByDescending { e -> itemsOf(e).maxOfOrNull { it.addedMs } ?: 0L }
+            3 -> list.sortedByDescending { e -> itemsOf(e).size }
+            4 -> list.sortedByDescending { e -> itemsOf(e).sumOf { it.size } }
+            5 -> list.sortedWith { a, b -> nameOf(a).compareTo(nameOf(b), ignoreCase = true) }
+            else -> list
+        }
+        return if (settings.albumSortReverse) sorted.reversed() else sorted
+    }
+
+    val displayAlbumNames: List<String> by derivedStateOf {
+        sortedForDisplay(orderedAlbumNames, { it }, { albumItems(it) })
+    }
+
+    val displayFolders: List<Pair<String, List<MediaItem>>> by derivedStateOf {
+        sortedForDisplay(orderedFolders, { it.first }, { it.second })
+    }
+
     // ---------------- Memuat ----------------
 
     /** True hanya saat pengguna menarik layar untuk refresh (supaya indikator tidak muncul di refresh otomatis). */

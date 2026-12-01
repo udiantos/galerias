@@ -30,6 +30,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -45,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -98,12 +101,32 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
     var coverTarget by remember { mutableStateOf<AlbumRef?>(null) }
     var menuTarget by remember { mutableStateOf<AlbumMenuTarget?>(null) }
     var infoTarget by remember { mutableStateOf<AlbumRef?>(null) }
+    var sortMenu by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         PagerFixedBar {
         TopAppBar(
             title = { if (nav != null) PageTitle("Album", nav) else Text("Album") },
             actions = {
+                Box {
+                    IconButton(onClick = { sortMenu = true }) {
+                        Icon(Icons.AutoMirrored.Filled.Sort, "Urutkan album")
+                    }
+                    AlbumSortMenu(
+                        expanded = sortMenu,
+                        sortBy = vm.settings.albumSortBy,
+                        reverse = vm.settings.albumSortReverse,
+                        onDismiss = { sortMenu = false },
+                        onPick = { v ->
+                            sortMenu = false
+                            vm.updateSettings { it.copy(albumSortBy = v) }
+                        },
+                        onToggleReverse = {
+                            sortMenu = false
+                            vm.updateSettings { it.copy(albumSortReverse = !it.albumSortReverse) }
+                        },
+                    )
+                }
                 IconButton(onClick = { arranging = true }) {
                     Icon(Icons.Filled.SwapVert, "Atur urutan album")
                 }
@@ -129,7 +152,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Tekan lama album untuk ganti sampul atau melihat info album. Ikon panah atas-bawah di pojok kanan atas untuk mengatur urutan.",
+                    "Tekan lama album untuk ganti sampul atau melihat info album. Ikon urut di pojok kanan atas untuk memilih cara mengurutkan, ikon panah atas-bawah untuk mengatur urutan sendiri.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -145,7 +168,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     )
                 }
             }
-            items(vm.orderedAlbumNames, key = { "a:$it" }) { name ->
+            items(vm.displayAlbumNames, key = { "a:$it" }) { name ->
                 val list = vm.albumItems(name)
                 val key = albumKey(name, true)
                 val bytes = remember(list) { list.sumOf { it.size } }
@@ -171,7 +194,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-            items(vm.orderedFolders, key = { "f:${it.first}" }) { entry ->
+            items(vm.displayFolders, key = { "f:${it.first}" }) { entry ->
                 val key = albumKey(entry.first, false)
                 val bytes = remember(entry.second) { entry.second.sumOf { it.size } }
                 AlbumCard(
@@ -481,6 +504,43 @@ private fun AlbumActionOverlay(
     }
 }
 
+/** Menu pilihan urutan halaman Album. Mode "Default" = urutan yang diatur sendiri lewat ikon panah atas-bawah. */
+@Composable
+private fun AlbumSortMenu(
+    expanded: Boolean,
+    sortBy: Int,
+    reverse: Boolean,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+    onToggleReverse: () -> Unit,
+) {
+    // Pasangan label: (bentuk asli, bentuk dibalik)
+    val options = listOf(
+        "Default (urutan saya)" to "Default, dibalik",
+        "Terbaru diubah" to "Terlama diubah",
+        "Terbaru ditambahkan" to "Terlama ditambahkan",
+        "Terbanyak" to "Tersedikit",
+        "Terbesar" to "Terkecil",
+        "Nama A–Z" to "Nama Z–A",
+    )
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        options.forEachIndexed { i, (normal, flipped) ->
+            val selected = i == sortBy
+            DropdownMenuItem(
+                text = { Text(if (selected && reverse) flipped else normal) },
+                trailingIcon = { if (selected) Icon(Icons.Filled.Check, null) },
+                onClick = { onPick(i) },
+            )
+        }
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Balik urutan") },
+            trailingIcon = { if (reverse) Icon(Icons.Filled.Check, null) },
+            onClick = onToggleReverse,
+        )
+    }
+}
+
 @Composable
 private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Row(
@@ -600,7 +660,7 @@ private fun OrderDialog(vm: GalleryViewModel, onDismiss: () -> Unit) {
             LazyColumn(Modifier.weight(1f)) {
                 item {
                     Text(
-                        "Ketuk panah untuk menaikkan atau menurunkan album.",
+                        "Ketuk panah untuk menaikkan atau menurunkan album. Urutan ini dipakai saat pilihan urut di halaman Album adalah \"Default\".",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

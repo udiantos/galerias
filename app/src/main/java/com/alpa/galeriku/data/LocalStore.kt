@@ -102,6 +102,8 @@ class LocalStore(context: Context) {
         sortAsc = sp.getBoolean("sort_asc", false),
         viewerBg = sp.getInt("viewer_bg", 0),
         viewerSwipeUp = sp.getInt("viewer_swipe_up", 0),
+        albumSortBy = sp.getInt("album_sort_by", 0),
+        albumSortReverse = sp.getBoolean("album_sort_reverse", false),
     )
 
     fun saveSettings(s: AppSettings) {
@@ -114,6 +116,8 @@ class LocalStore(context: Context) {
             .putBoolean("sort_asc", s.sortAsc)
             .putInt("viewer_bg", s.viewerBg)
             .putInt("viewer_swipe_up", s.viewerSwipeUp)
+            .putInt("album_sort_by", s.albumSortBy)
+            .putBoolean("album_sort_reverse", s.albumSortReverse)
             .apply()
     }
 }

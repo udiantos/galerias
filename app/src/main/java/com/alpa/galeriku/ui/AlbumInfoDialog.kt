@@ -98,6 +98,7 @@ private fun buildAlbumInfo(
         header("Waktu")
         items.minByOrNull { it.takenMs }?.let { add("Item tertua", dateFmt.format(Date(it.takenMs))) }
         items.maxByOrNull { it.takenMs }?.let { add("Item terbaru", dateFmt.format(Date(it.takenMs))) }
+        items.maxOfOrNull { it.modifiedMs }?.takeIf { it > 0 }?.let { add("Terakhir diubah", dateFmt.format(Date(it))) }
         if (videos.isNotEmpty()) add("Total durasi video", fmtDuration(videos.sumOf { it.durationMs }))
         items.filter { it.width > 0 && it.height > 0 }
             .maxByOrNull { it.width.toLong() * it.height }
