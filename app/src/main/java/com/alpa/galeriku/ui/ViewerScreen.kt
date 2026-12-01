@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -62,6 +63,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,7 +78,9 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,6 +116,7 @@ fun ViewerScreen(
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val thresholdPx = with(LocalDensity.current) { 100.dp.toPx() }
     var list by remember { mutableStateOf(req.items) }
@@ -148,6 +153,49 @@ fun ViewerScreen(
 
     val item = list[pager.currentPage.coerceIn(0, list.lastIndex)]
 
+    // Aksi geser ke atas (disesuaikan dengan jenis penampil: sampah / file dari aplikasi lain).
+    val upAction = when {
+        vm.settings.viewerSwipeUp == 5 -> SwipeUp.NONE
+        req.external -> if (vm.settings.viewerSwipeUp == 3) SwipeUp.SHARE else SwipeUp.INFO
+        req.trash -> if (vm.settings.viewerSwipeUp == 1) SwipeUp.DELETE else SwipeUp.INFO
+        else -> when (vm.settings.viewerSwipeUp) {
+            1 -> SwipeUp.DELETE
+            2 -> SwipeUp.FAVORITE
+            3 -> SwipeUp.SHARE
+            4 -> SwipeUp.ALBUM
+            else -> SwipeUp.INFO
+        }
+    }
+    val upLabel = when (upAction) {
+        SwipeUp.INFO -> "Tampilkan info"
+        SwipeUp.DELETE ->
+            if (req.trash || vm.settings.permanentDelete) "Hapus permanen" else "Pindahkan ke sampah"
+        SwipeUp.FAVORITE ->
+            if (item.id in vm.favorites) "Hapus dari favorit" else "Tambahkan ke favorit"
+        SwipeUp.SHARE -> "Bagikan"
+        SwipeUp.ALBUM -> "Tambahkan ke album"
+        SwipeUp.NONE -> ""
+    }
+    val upActionNow by rememberUpdatedState(upAction)
+
+    fun runUpAction(m: MediaItem) {
+        when (upActionNow) {
+            SwipeUp.INFO -> showInfo = true
+            SwipeUp.DELETE ->
+                if (req.trash) actions.deleteForever(listOf(m)) else actions.delete(listOf(m))
+            SwipeUp.FAVORITE -> {
+                vm.toggleFavorite(m)
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            SwipeUp.SHARE -> shareItem(ctx, m)
+            SwipeUp.ALBUM -> actions.addToAlbum(listOf(m))
+            SwipeUp.NONE -> {}
+        }
+    }
+
+    // Gestur dibuat sekali per halaman, jadi panggil versi terbaru lewat state.
+    val runUpNow by rememberUpdatedState({ m: MediaItem -> runUpAction(m) })
+
     val bgWhite = vm.settings.viewerBg == 1
     val bgBase = if (bgWhite) Color.White else Color.Black
     // Makin jauh digeser ke bawah, latar makin transparan.
@@ -171,13 +219,19 @@ fun ViewerScreen(
                         .fillMaxSize()
                         .swipeVertical(
                             enabled = !zoomed,
-                            // Ke atas digeser lebih berat supaya terasa "menarik" panel info.
-                            onDrag = { total -> dragY = if (total < 0f) total * 0.4f else total },
+                            // Ke atas digeser lebih berat supaya terasa "menarik"; tanpa aksi, tidak bergerak.
+                            onDrag = { total ->
+                                dragY = when {
+                                    total >= 0f -> total
+                                    upActionNow == SwipeUp.NONE -> 0f
+                                    else -> total * 0.4f
+                                }
+                            },
                             onEnd = { total ->
                                 when {
                                     total > thresholdPx -> onClose()
-                                    total < -thresholdPx -> {
-                                        showInfo = true
+                                    total < -thresholdPx && upActionNow != SwipeUp.NONE -> {
+                                        runUpNow(m)
                                         settle()
                                     }
                                     else -> settle()
@@ -195,6 +249,23 @@ fun ViewerScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Saat digeser ke atas, tombol bawah diganti teks aksi.
+        if (dragY < -4f && upAction != SwipeUp.NONE) {
+            val progress = (-dragY / (thresholdPx * 0.4f)).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 32.dp)
+                    .graphicsLayer { alpha = 0.5f + 0.5f * progress }
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                Text(upLabel, color = Color.White, style = MaterialTheme.typography.titleSmall)
             }
         }
 
@@ -278,6 +349,9 @@ fun ViewerScreen(
         InfoDialog(item = item, onDismiss = { showInfo = false })
     }
 }
+
+/** Aksi geser ke atas di penampil. */
+private enum class SwipeUp { INFO, DELETE, FAVORITE, SHARE, ALBUM, NONE }
 
 @Composable
 private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {

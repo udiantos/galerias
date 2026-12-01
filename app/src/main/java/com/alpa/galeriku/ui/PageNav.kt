@@ -36,7 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 
-/** Nomor halaman. Semua, Foto, Video, Album, dan Sampah dipilih lewat judul; sisanya lewat menu titik tiga. */
+/** Nomor halaman. Semua, Foto, Video, dan Album dipilih lewat judul (atau geser kiri/kanan); Favorit, Sampah, dan Setelan lewat menu titik tiga. */
 object Page {
     const val PHOTOS = 0
     const val ALBUMS = 1
@@ -54,7 +54,10 @@ class PageNav(
     val onOpen: (Int) -> Unit,
 )
 
-/** Judul dengan siku ke bawah; diketuk membuka pilihan Semua / Foto / Video / Album / Sampah. */
+/** Halaman utama yang bisa dipindah dengan geser kiri/kanan, sesuai urutan di menu judul. */
+val MainPages = listOf(Page.ALL, Page.PHOTOS, Page.VIDEOS, Page.ALBUMS)
+
+/** Judul dengan siku ke bawah; diketuk membuka pilihan Semua / Foto / Video / Album. */
 @Composable
 fun PageTitle(title: String, nav: PageNav) {
     var open by remember { mutableStateOf(false) }
@@ -75,7 +78,6 @@ fun PageTitle(title: String, nav: PageNav) {
                 Triple(Page.PHOTOS, "Foto", Icons.Filled.Image),
                 Triple(Page.VIDEOS, "Video", Icons.Filled.Videocam),
                 Triple(Page.ALBUMS, "Album", Icons.Filled.PhotoAlbum),
-                Triple(Page.TRASH, "Sampah", Icons.Filled.Delete),
             ).forEach { (page, label, icon) ->
                 DropdownMenuItem(
                     text = { Text(label) },
@@ -93,7 +95,7 @@ fun PageTitle(title: String, nav: PageNav) {
     }
 }
 
-/** Menu titik tiga di pojok kanan atas: pilihan kolom (kalau diberi), Favorit, dan Setelan. */
+/** Menu titik tiga di pojok kanan atas: pilihan kolom (kalau diberi), Favorit, Sampah, dan Setelan. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PageMoreMenu(
@@ -132,6 +134,7 @@ fun PageMoreMenu(
             }
             listOf(
                 Triple(Page.FAVORITES, "Favorit", Icons.Filled.Favorite),
+                Triple(Page.TRASH, "Sampah", Icons.Filled.Delete),
                 Triple(Page.SETTINGS, "Setelan", Icons.Filled.Settings),
             ).forEach { (page, label, icon) ->
                 DropdownMenuItem(

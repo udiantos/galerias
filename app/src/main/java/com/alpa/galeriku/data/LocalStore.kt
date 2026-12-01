@@ -101,6 +101,7 @@ class LocalStore(context: Context) {
         sortBy = sp.getInt("sort_by", 0),
         sortAsc = sp.getBoolean("sort_asc", false),
         viewerBg = sp.getInt("viewer_bg", 0),
+        viewerSwipeUp = sp.getInt("viewer_swipe_up", 0),
     )
 
     fun saveSettings(s: AppSettings) {
@@ -112,6 +113,7 @@ class LocalStore(context: Context) {
             .putInt("sort_by", s.sortBy)
             .putBoolean("sort_asc", s.sortAsc)
             .putInt("viewer_bg", s.viewerBg)
+            .putInt("viewer_swipe_up", s.viewerSwipeUp)
             .apply()
     }
 }

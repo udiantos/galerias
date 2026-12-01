@@ -30,4 +30,6 @@ data class AppSettings(
     val sortAsc: Boolean = false,
     /** Latar penampil foto: 0 = hitam, 1 = putih */
     val viewerBg: Int = 0,
+    /** Aksi geser ke atas di penampil: 0 = info, 1 = hapus, 2 = favorit, 3 = bagikan, 4 = album, 5 = tidak ada */
+    val viewerSwipeUp: Int = 0,
 )

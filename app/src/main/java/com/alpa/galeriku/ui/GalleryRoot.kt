@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
@@ -47,6 +49,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +73,7 @@ import com.alpa.galeriku.data.ExternalRequest
 import com.alpa.galeriku.data.FileOps
 import com.alpa.galeriku.data.MediaItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
@@ -217,6 +222,8 @@ private fun GalleryMain(vm: GalleryViewModel) {
         deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
     }
 
+    var deleteToastJob by remember { mutableStateOf<Job?>(null) }
+
     // Hapus sesuai pengaturan: ke sampah (bisa diurungkan) atau permanen.
     fun doDelete(items: List<MediaItem>) {
         if (items.isEmpty()) return
@@ -224,7 +231,9 @@ private fun GalleryMain(vm: GalleryViewModel) {
             doDeleteForever(items)
         } else {
             vm.moveToTrash(items)
-            scope.launch {
+            // Notifikasi lama diganti yang baru (bukan antre), supaya tidak menumpuk saat menghapus berturut-turut.
+            deleteToastJob?.cancel()
+            deleteToastJob = scope.launch {
                 val result = snackbar.showSnackbar(
                     message = "${items.size} item dipindah ke sampah",
                     actionLabel = "Urungkan",
@@ -307,13 +316,14 @@ private fun GalleryMain(vm: GalleryViewModel) {
     BackHandler(enabled = openAlbum != null) {
         openAlbum = null
     }
-    // Dari Favorit/Setelan kembali ke halaman utama; dari Foto/Video/Album/Sampah kembali ke Semua.
+    // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Foto/Video/Album kembali ke Semua.
     BackHandler(
-        enabled = openAlbum == null && (tab == Page.FAVORITES || tab == Page.SETTINGS),
+        enabled = openAlbum == null &&
+            (tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS),
     ) { tab = mainTab }
     BackHandler(
         enabled = openAlbum == null &&
-            (tab == Page.PHOTOS || tab == Page.VIDEOS || tab == Page.ALBUMS || tab == Page.TRASH),
+            (tab == Page.PHOTOS || tab == Page.VIDEOS || tab == Page.ALBUMS),
     ) {
         tab = Page.ALL
         mainTab = Page.ALL
@@ -327,6 +337,27 @@ private fun GalleryMain(vm: GalleryViewModel) {
         },
         onOpen = { page -> tab = page },
     )
+
+    // Geser kiri/kanan untuk pindah antara Semua, Foto, Video, dan Album.
+    val pagerState = rememberPagerState(
+        initialPage = MainPages.indexOf(mainTab).coerceAtLeast(0),
+        pageCount = { MainPages.size },
+    )
+    // Geser selesai -> halaman aktif ikut berubah.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { index ->
+            val page = MainPages[index]
+            if (tab in MainPages && tab != page) {
+                tab = page
+                mainTab = page
+            }
+        }
+    }
+    // Pindah lewat menu judul / tombol kembali -> pager ikut bergeser.
+    LaunchedEffect(tab) {
+        val index = MainPages.indexOf(tab)
+        if (index >= 0 && pagerState.currentPage != index) pagerState.animateScrollToPage(index)
+    }
 
     val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -345,34 +376,42 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         onBack = { openAlbum = null },
                         onRenamed = { openAlbum = AlbumRef(it, true) },
                     )
-                    tab == Page.ALL -> MediaScreen(
-                        title = "Galeriku",
-                        items = vm.visible,
-                        vm = vm,
-                        actions = actions,
-                        nav = pageNav,
-                        subtitle = if (vm.loaded) "${vm.visible.size} item" else null,
-                        emptyText = if (vm.loaded) "Belum ada foto atau video" else "Memuat…",
-                    )
-                    tab == Page.PHOTOS -> MediaScreen(
-                        title = "Foto",
-                        items = vm.photoItems,
-                        vm = vm,
-                        actions = actions,
-                        nav = pageNav,
-                        subtitle = if (vm.loaded) "${vm.photoItems.size} foto" else null,
-                        emptyText = if (vm.loaded) "Belum ada foto" else "Memuat…",
-                    )
-                    tab == Page.VIDEOS -> MediaScreen(
-                        title = "Video",
-                        items = vm.videoItems,
-                        vm = vm,
-                        actions = actions,
-                        nav = pageNav,
-                        subtitle = if (vm.loaded) "${vm.videoItems.size} video" else null,
-                        emptyText = if (vm.loaded) "Belum ada video" else "Memuat…",
-                    )
-                    tab == Page.ALBUMS -> AlbumsScreen(vm, nav = pageNav) { openAlbum = it }
+                    tab in MainPages -> HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        key = { MainPages[it] },
+                    ) { index ->
+                        when (MainPages[index]) {
+                            Page.ALL -> MediaScreen(
+                                title = "Galeriku",
+                                items = vm.visible,
+                                vm = vm,
+                                actions = actions,
+                                nav = pageNav,
+                                subtitle = if (vm.loaded) "${vm.visible.size} item" else null,
+                                emptyText = if (vm.loaded) "Belum ada foto atau video" else "Memuat…",
+                            )
+                            Page.PHOTOS -> MediaScreen(
+                                title = "Foto",
+                                items = vm.photoItems,
+                                vm = vm,
+                                actions = actions,
+                                nav = pageNav,
+                                subtitle = if (vm.loaded) "${vm.photoItems.size} foto" else null,
+                                emptyText = if (vm.loaded) "Belum ada foto" else "Memuat…",
+                            )
+                            Page.VIDEOS -> MediaScreen(
+                                title = "Video",
+                                items = vm.videoItems,
+                                vm = vm,
+                                actions = actions,
+                                nav = pageNav,
+                                subtitle = if (vm.loaded) "${vm.videoItems.size} video" else null,
+                                emptyText = if (vm.loaded) "Belum ada video" else "Memuat…",
+                            )
+                            else -> AlbumsScreen(vm, nav = pageNav) { openAlbum = it }
+                        }
+                    }
                     tab == Page.FAVORITES -> MediaScreen(
                         title = "Favorit",
                         items = vm.favoriteItems,
@@ -387,7 +426,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         vm = vm,
                         actions = actions,
                         trashMode = true,
-                        nav = pageNav,
+                        onBack = { tab = mainTab },
                         subtitle = if (vm.trashItems.isNotEmpty()) {
                             "Item di sini hanya disembunyikan. Pulihkan atau hapus permanen."
                         } else {
@@ -408,14 +447,6 @@ private fun GalleryMain(vm: GalleryViewModel) {
         }
       }
 
-        PillSnackbarHost(
-            hostState = snackbar,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-        )
-
         viewer?.let { request ->
             ViewerScreen(
                 req = request,
@@ -424,6 +455,15 @@ private fun GalleryMain(vm: GalleryViewModel) {
                 onClose = { viewer = null },
             )
         }
+
+        // Di atas penampil supaya notifikasi (mis. "Urungkan") terlihat saat menghapus dari penampil.
+        PillSnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (viewer != null) 96.dp else 24.dp),
+        )
     }
 
     pickerItems?.let { items ->

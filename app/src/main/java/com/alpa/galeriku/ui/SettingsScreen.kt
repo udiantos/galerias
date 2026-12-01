@@ -253,6 +253,21 @@ fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            SectionHeader("Geser ke atas di penampil")
+            ChipRow(
+                options = listOf(
+                    "Info" to 0, "Hapus" to 1, "Favorit" to 2,
+                    "Bagikan" to 3, "Album" to 4, "Tidak ada" to 5,
+                ),
+                selectedValue = s.viewerSwipeUp,
+            ) { v -> vm.updateSettings { it.copy(viewerSwipeUp = v) } }
+            Text(
+                "Aksi saat foto atau video digeser ke atas. Geser ke bawah selalu untuk menutup.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(24.dp + LocalBottomInset.current))
         }
     }

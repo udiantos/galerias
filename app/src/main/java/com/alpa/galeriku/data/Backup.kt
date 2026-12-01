@@ -67,6 +67,7 @@ object Backup {
                     .put("sortBy", s.sortBy)
                     .put("sortAsc", s.sortAsc)
                     .put("viewerBg", s.viewerBg)
+                    .put("viewerSwipeUp", s.viewerSwipeUp)
             )
         }
         return root.toString()
@@ -156,6 +157,7 @@ object Backup {
                 sortBy = o.optInt("sortBy", def.sortBy).coerceIn(0, 2),
                 sortAsc = o.optBoolean("sortAsc", def.sortAsc),
                 viewerBg = o.optInt("viewerBg", def.viewerBg).coerceIn(0, 1),
+                viewerSwipeUp = o.optInt("viewerSwipeUp", def.viewerSwipeUp).coerceIn(0, 5),
             )
         }
 
