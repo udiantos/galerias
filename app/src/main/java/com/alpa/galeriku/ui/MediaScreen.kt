@@ -64,6 +64,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -395,7 +396,16 @@ fun MediaScreen(
         )
     }
 
+    // Di dalam pager, halaman ini mengunci geser antar halaman selama memilih / mencari.
+    val pagerBar = LocalPagerBar.current
+    val lockSwipe = selecting || searching
+    DisposableEffect(lockSwipe, pagerBar) {
+        if (lockSwipe) pagerBar?.lock?.locked = true
+        onDispose { if (lockSwipe) pagerBar?.lock?.locked = false }
+    }
+
     Column(Modifier.fillMaxSize()) {
+      PagerFixedBar {
         if (selecting) {
             TopAppBar(
                 title = { Text("${selected.size} dipilih · $selectedSizeText") },
@@ -600,6 +610,7 @@ fun MediaScreen(
                 },
             )
         }
+      }
 
         val filtering = searching && (query.isNotBlank() || filter != MediaFilter.ALL)
         val infoLine: String? = when {

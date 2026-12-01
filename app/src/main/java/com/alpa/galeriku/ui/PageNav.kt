@@ -1,6 +1,21 @@
 package com.alpa.galeriku.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.floor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -148,4 +163,96 @@ fun PageMoreMenu(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- Geser antar halaman
+
+/*
+ * Pengaturan "berat" geser halaman. Ubah angka di sini kalau mau lebih ringan / lebih berat.
+ *  - SWIPE_RESISTANCE: 1.0 = halaman mengikuti jari persis; makin kecil makin berat.
+ *  - SWIPE_SNAP_THRESHOLD: seberapa jauh (0..1 lebar layar) halaman harus tergeser agar pindah
+ *    kalau jari dilepas pelan. Bawaan pager 0.5.
+ *  - SWIPE_MIN_FLING_DP: kecepatan sentil minimum (dp/detik) agar pindah walau gesernya pendek.
+ */
+private const val SWIPE_RESISTANCE = 0.8f
+private const val SWIPE_SNAP_THRESHOLD = 0.55f
+private const val SWIPE_MIN_FLING_DP = 800f
+
+/** Kunci geser: dipasang halaman yang sedang memilih item / mencari, supaya tidak ikut pindah halaman. */
+class SwipeLock {
+    var locked by mutableStateOf(false)
+}
+
+/** Posisi halaman di dalam pager; dipakai [PagerFixedBar] agar top bar diam saat isi halaman bergeser. */
+class PagerBarInfo(val state: PagerState, val index: Int, val lock: SwipeLock)
+
+val LocalPagerBar = compositionLocalOf<PagerBarInfo?> { null }
+
+/**
+ * Bungkus top bar sebuah halaman. Di dalam pager, bar ini dilawan geserannya sehingga tetap diam
+ * di tempat (hanya isinya memudar silih berganti), sementara bagian bawahnya yang bergeser.
+ * Di luar pager (Favorit, Sampah, isi album, dll.) isinya ditampilkan apa adanya.
+ */
+@Composable
+fun PagerFixedBar(content: @Composable () -> Unit) {
+    val info = LocalPagerBar.current
+    if (info == null) {
+        content()
+        return
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                // Jarak halaman ini dari posisi pager saat ini (0 = tepat di layar, +-1 = satu halaman).
+                val d = info.index - (info.state.currentPage + info.state.currentPageOffsetFraction)
+                translationX = -d * size.width
+                alpha = (1f - abs(d)).coerceIn(0f, 1f)
+            },
+    ) { content() }
+}
+
+private class SettleJob {
+    var job: Job? = null
+}
+
+/**
+ * Geser kiri/kanan antar halaman yang lebih berat dari bawaan: halaman bergerak lebih sedikit
+ * dari jari, harus digeser lebih jauh (atau disentil lebih cepat) baru pindah. Pager sendiri
+ * dipasang userScrollEnabled = false; semua gerakan diatur di sini.
+ */
+@Composable
+fun Modifier.heavyPagerSwipe(
+    state: PagerState,
+    enabled: Boolean,
+    onSettled: (Int) -> Unit,
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val settled by rememberUpdatedState(onSettled)
+    val holder = remember { SettleJob() }
+    val dragState = rememberDraggableState { delta ->
+        state.dispatchRawDelta(-delta * SWIPE_RESISTANCE)
+    }
+    return this.draggable(
+        state = dragState,
+        orientation = Orientation.Horizontal,
+        enabled = enabled,
+        onDragStarted = { holder.job?.cancel() },
+        onDragStopped = { velocity ->
+            val minFling = with(density) { SWIPE_MIN_FLING_DP.dp.toPx() }
+            val pos = state.currentPage + state.currentPageOffsetFraction
+            val base = floor(pos).toInt()
+            val target = when {
+                velocity < -minFling -> base + 1
+                velocity > minFling -> base
+                pos - base >= SWIPE_SNAP_THRESHOLD -> base + 1
+                else -> base
+            }.coerceIn(0, state.pageCount - 1)
+            holder.job = scope.launch {
+                state.animateScrollToPage(target)
+                settled(state.currentPage)
+            }
+        },
+    )
 }

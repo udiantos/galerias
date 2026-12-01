@@ -50,7 +50,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -343,14 +342,13 @@ private fun GalleryMain(vm: GalleryViewModel) {
         initialPage = MainPages.indexOf(mainTab).coerceAtLeast(0),
         pageCount = { MainPages.size },
     )
+    val swipeLock = remember { SwipeLock() }
     // Geser selesai -> halaman aktif ikut berubah.
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect { index ->
-            val page = MainPages[index]
-            if (tab in MainPages && tab != page) {
-                tab = page
-                mainTab = page
-            }
+    val onSwipeSettled = { index: Int ->
+        val page = MainPages[index.coerceIn(0, MainPages.lastIndex)]
+        if (tab in MainPages && tab != page) {
+            tab = page
+            mainTab = page
         }
     }
     // Pindah lewat menu judul / tombol kembali -> pager ikut bergeser.
@@ -378,9 +376,19 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     )
                     tab in MainPages -> HorizontalPager(
                         state = pagerState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .heavyPagerSwipe(
+                                state = pagerState,
+                                enabled = !swipeLock.locked,
+                                onSettled = onSwipeSettled,
+                            ),
+                        userScrollEnabled = false,
                         key = { MainPages[it] },
                     ) { index ->
+                      CompositionLocalProvider(
+                        LocalPagerBar provides remember(index) { PagerBarInfo(pagerState, index, swipeLock) },
+                      ) {
                         when (MainPages[index]) {
                             Page.ALL -> MediaScreen(
                                 title = "Galeriku",
@@ -411,6 +419,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             )
                             else -> AlbumsScreen(vm, nav = pageNav) { openAlbum = it }
                         }
+                      }
                     }
                     tab == Page.FAVORITES -> MediaScreen(
                         title = "Favorit",

@@ -74,6 +74,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
     var coverTarget by remember { mutableStateOf<AlbumRef?>(null) }
 
     Column(Modifier.fillMaxSize()) {
+        PagerFixedBar {
         TopAppBar(
             title = { if (nav != null) PageTitle("Album", nav) else Text("Album") },
             actions = {
@@ -86,6 +87,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                 if (nav != null) PageMoreMenu(nav)
             },
         )
+        }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
