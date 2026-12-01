@@ -240,7 +240,7 @@ fun ViewerScreen(
                         ),
                 ) {
                     if (m.isVideo) {
-                        VideoPage(m, onTap = { showBars = !showBars })
+                        VideoPage(m, showControls = showBars && abs(dragY) < 1f, onTap = { showBars = !showBars })
                     } else {
                         ZoomableImage(
                             uri = m.uri,
@@ -364,47 +364,6 @@ private fun BarButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     ) {
         Icon(icon, label, tint = Color.White, modifier = Modifier.size(24.dp))
         Text(label, color = Color.White, fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun VideoPage(item: MediaItem, onTap: () -> Unit) {
-    val ctx = LocalContext.current
-    Box(
-        Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onTap,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        AsyncImage(
-            model = thumbRequest(ctx, item, 1024),
-            contentDescription = item.name,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.55f))
-                .clickable {
-                    val intent = Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(item.uri, "video/*")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    try {
-                        ctx.startActivity(intent)
-                    } catch (e: ActivityNotFoundException) {
-                        // tidak ada pemutar video
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.PlayArrow, "Putar", tint = Color.White, modifier = Modifier.size(44.dp))
-        }
     }
 }
 

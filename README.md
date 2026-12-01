@@ -9,6 +9,7 @@ Aplikasi galeri Android buatan sendiri (Kotlin + Jetpack Compose). Membaca foto 
 - Pilih banyak item (tekan lama)
 - Menu judul: Semua (Galeriku), Foto (hanya foto), Video, Album, Sampah; header tanggal menampilkan jumlah item per hari
 - Jumlah kolom grid bisa diganti langsung dari menu titik tiga (2–5)
+- Pemutar video bawaan (ExoPlayer): ketuk dua kali untuk maju/mundur 10 detik, kecepatan 0,5×–2×, ulang otomatis untuk video pendek, lanjut dari posisi terakhir; kalau format gagal diputar, dibuka di aplikasi lain
 - Total ukuran file: tampil di header daftar (Foto, Video, Favorit, Sampah, album), di kartu album, hasil pencarian/filter, dan item yang dipilih
 - Favorit
 - Album buatan sendiri (buat, ganti nama, hapus, tambah/keluarkan foto) + folder bawaan perangkat

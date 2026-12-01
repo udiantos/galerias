@@ -71,4 +71,7 @@ dependencies {
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+
+    // Pemutar video bawaan (tanpa media3-ui; kontrolnya dibuat sendiri dengan Compose).
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
 }
