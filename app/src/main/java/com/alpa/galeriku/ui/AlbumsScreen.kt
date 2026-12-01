@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +36,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoAlbum
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,7 +52,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +64,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -72,6 +96,8 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
     var creating by remember { mutableStateOf(false) }
     var arranging by remember { mutableStateOf(false) }
     var coverTarget by remember { mutableStateOf<AlbumRef?>(null) }
+    var menuTarget by remember { mutableStateOf<AlbumMenuTarget?>(null) }
+    var infoTarget by remember { mutableStateOf<AlbumRef?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         PagerFixedBar {
@@ -103,7 +129,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Tekan lama album untuk mengganti sampulnya. Ikon panah atas-bawah di pojok kanan atas untuk mengatur urutan.",
+                    "Tekan lama album untuk ganti sampul atau melihat info album. Ikon panah atas-bawah di pojok kanan atas untuk mengatur urutan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -128,10 +154,13 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     count = list.size,
                     bytes = bytes,
                     cover = vm.coverOf(list, key),
-                    customCover = key in vm.albumCovers,
                     onClick = { onOpen(AlbumRef(name, true)) },
-                    onPickCover = { coverTarget = AlbumRef(name, true) },
-                    onResetCover = { vm.clearAlbumCover(key) },
+                    onLongPress = { bounds ->
+                        menuTarget = AlbumMenuTarget(
+                            AlbumRef(name, true), name, list.size, bytes,
+                            vm.coverOf(list, key), key in vm.albumCovers, bounds,
+                        )
+                    },
                 )
             }
 
@@ -150,10 +179,13 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     count = entry.second.size,
                     bytes = bytes,
                     cover = vm.coverOf(entry.second, key),
-                    customCover = key in vm.albumCovers,
                     onClick = { onOpen(AlbumRef(entry.first, false)) },
-                    onPickCover = { coverTarget = AlbumRef(entry.first, false) },
-                    onResetCover = { vm.clearAlbumCover(key) },
+                    onLongPress = { bounds ->
+                        menuTarget = AlbumMenuTarget(
+                            AlbumRef(entry.first, false), entry.first, entry.second.size, bytes,
+                            vm.coverOf(entry.second, key), key in vm.albumCovers, bounds,
+                        )
+                    },
                 )
             }
         }
@@ -176,6 +208,37 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
         OrderDialog(vm) { arranging = false }
     }
 
+    menuTarget?.let { t ->
+        AlbumActionOverlay(
+            target = t,
+            onDismiss = { menuTarget = null },
+            onPickCover = {
+                menuTarget = null
+                coverTarget = t.ref
+            },
+            onResetCover = {
+                menuTarget = null
+                vm.clearAlbumCover(albumKey(t.ref.name, t.ref.custom))
+            },
+            onInfo = {
+                menuTarget = null
+                infoTarget = t.ref
+            },
+        )
+    }
+
+    infoTarget?.let { ref ->
+        val list = if (ref.custom) vm.albumItems(ref.name) else vm.folderItems(ref.name)
+        AlbumInfoDialog(
+            name = ref.name,
+            custom = ref.custom,
+            items = list,
+            favorites = vm.favorites,
+            customCover = albumKey(ref.name, ref.custom) in vm.albumCovers,
+            onDismiss = { infoTarget = null },
+        )
+    }
+
     coverTarget?.let { ref ->
         val list = if (ref.custom) vm.albumItems(ref.name) else vm.folderItems(ref.name)
         val key = albumKey(ref.name, ref.custom)
@@ -192,6 +255,17 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
     }
 }
 
+/** Data album yang sedang ditekan lama, termasuk posisinya di layar supaya bisa disorot. */
+private class AlbumMenuTarget(
+    val ref: AlbumRef,
+    val name: String,
+    val count: Int,
+    val bytes: Long,
+    val cover: MediaItem?,
+    val customCover: Boolean,
+    val bounds: Rect,
+)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCard(
@@ -199,81 +273,226 @@ private fun AlbumCard(
     count: Int,
     bytes: Long,
     cover: MediaItem?,
-    customCover: Boolean,
     onClick: () -> Unit,
-    onPickCover: () -> Unit,
-    onResetCover: () -> Unit,
+    onLongPress: (Rect) -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    var bounds by remember { mutableStateOf(Rect.Zero) }
 
     Box(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
+        AlbumCardBody(
+            name = name,
+            count = count,
+            bytes = bytes,
+            cover = cover,
+            modifier = Modifier
+                .onGloballyPositioned { bounds = Rect(it.positionOnScreen(), it.size.toSize()) }
                 .clip(RoundedCornerShape(12.dp))
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menu = true
+                        onLongPress(bounds)
                     },
-                )
+                ),
+        )
+    }
+}
+
+/** Tampilan kartu album (sampul + nama + jumlah). Dipakai di grid dan di lapisan sorotan. */
+@Composable
+private fun AlbumCardBody(
+    name: String,
+    count: Int,
+    bytes: Long,
+    cover: MediaItem?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
         ) {
+            if (cover != null) {
+                AsyncImage(
+                    model = thumbRequest(LocalContext.current, cover, 256),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    Icons.Filled.PhotoAlbum,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            name,
+            modifier = Modifier.padding(top = 6.dp),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            "$count item · ${fmtSize(LocalContext.current, bytes)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Lapisan layar penuh saat album ditekan lama: seluruh layar (termasuk status bar dan
+ * navigasi bawah) diredupkan, hanya kartu album terpilih dan menu aksinya yang tetap terang.
+ */
+@Composable
+private fun AlbumActionOverlay(
+    target: AlbumMenuTarget,
+    onDismiss: () -> Unit,
+    onPickCover: () -> Unit,
+    onResetCover: () -> Unit,
+    onInfo: () -> Unit,
+) {
+    val density = LocalDensity.current
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var menuSize by remember { mutableStateOf(IntSize.Zero) }
+
+    // Animasi masuk: redup perlahan, kartu sedikit "terangkat", menu membesar dari kecil.
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val progress by animateFloatAsState(if (shown) 1f else 0f, tween(180), label = "albumOverlay")
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        // Redupnya kita gambar sendiri (animasi), jadi redup bawaan dialog dimatikan.
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.apply {
+                setDimAmount(0f)
+                setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned {
+                    rootOrigin = it.positionOnScreen()
+                    rootSize = it.size
+                }
+                .background(Color.Black.copy(alpha = 0.72f * progress))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        ) {
+            val margin = with(density) { 12.dp.roundToPx() }
+            val gap = with(density) { 10.dp.roundToPx() }
+            val cardX = (target.bounds.left - rootOrigin.x).toInt()
+            val cardY = (target.bounds.top - rootOrigin.y).toInt()
+            val cardW = target.bounds.width.toInt()
+            val cardH = target.bounds.height.toInt()
+
+            // Kartu album yang disorot, tepat di atas posisi aslinya.
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
+                    .offset { IntOffset(cardX, cardY) }
+                    .width(with(density) { cardW.toDp() })
+                    .graphicsLayer {
+                        val s = 1f + 0.04f * progress
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
             ) {
-                if (cover != null) {
-                    AsyncImage(
-                        model = thumbRequest(LocalContext.current, cover, 256),
-                        contentDescription = name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        Icons.Filled.PhotoAlbum,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Text(
-                name,
-                modifier = Modifier.padding(top = 6.dp),
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                "$count item · ${fmtSize(LocalContext.current, bytes)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text("Ganti sampul") },
-                onClick = {
-                    menu = false
-                    onPickCover()
-                },
-            )
-            if (customCover) {
-                DropdownMenuItem(
-                    text = { Text("Kembalikan sampul otomatis") },
-                    onClick = {
-                        menu = false
-                        onResetCover()
-                    },
+                AlbumCardBody(
+                    name = target.name,
+                    count = target.count,
+                    bytes = target.bytes,
+                    cover = target.cover,
                 )
             }
+
+            // Menu: di bawah kartu, atau di atasnya kalau tidak muat.
+            val menuW = menuSize.width
+            val menuH = menuSize.height
+            val fitsBelow = cardY + cardH + gap + menuH <= rootSize.height - margin
+            val menuY = (if (fitsBelow) cardY + cardH + gap else cardY - gap - menuH)
+                .coerceIn(margin, (rootSize.height - menuH - margin).coerceAtLeast(margin))
+            val menuX = (if (cardX + menuW + margin <= rootSize.width) cardX else cardX + cardW - menuW)
+                .coerceIn(margin, (rootSize.width - menuW - margin).coerceAtLeast(margin))
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .offset { IntOffset(menuX, menuY) }
+                    .graphicsLayer {
+                        // Tersembunyi sampai ukurannya terukur, supaya tidak "loncat".
+                        alpha = if (menuW == 0) 0f else progress
+                        val s = 0.9f + 0.1f * progress
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                            if (menuX == cardX) 0f else 1f,
+                            if (fitsBelow) 0f else 1f,
+                        )
+                    }
+                    .onGloballyPositioned { menuSize = it.size }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                Column(
+                    Modifier.widthIn(min = 220.dp).width(IntrinsicSize.Max).padding(vertical = 6.dp),
+                ) {
+                    ActionRow(Icons.Filled.Image, "Ganti sampul", onPickCover)
+                    if (target.customCover) {
+                        ActionRow(Icons.Filled.Restore, "Kembalikan sampul otomatis", onResetCover)
+                    }
+                    ActionRow(Icons.Outlined.Info, "Info album", onInfo)
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
