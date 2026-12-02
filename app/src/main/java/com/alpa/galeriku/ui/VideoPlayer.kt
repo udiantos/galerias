@@ -7,15 +7,20 @@ import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -401,15 +407,17 @@ private fun PlayingVideo(
 
         BottomScrim(visible = showControls) {
             val shown = (if (dragging) dragPos else positionMs).coerceIn(0L, durationMs)
-            val fraction = if (durationMs > 0) shown.toFloat() / durationMs else 0f
-            // Baris atas: kecepatan | waktu + putar/jeda (di tengah) | ulang.
+            val seekFraction = if (durationMs > 0) shown.toFloat() / durationMs else 0f
+            // Baris atas: putar/jeda di kiri | waktu di tengah | kecepatan + ulang di kanan.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    TextButton(onClick = {
-                        speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size]
-                        tick++
-                    }) {
-                        Text("${speed}×".replace(".0×", "×"), color = Color.White)
+                    IconButton(onClick = { togglePlay() }, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            if (playing) "Jeda" else "Putar",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
                     }
                 }
                 Text(
@@ -417,19 +425,28 @@ private fun PlayingVideo(
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                IconButton(onClick = { togglePlay() }) {
-                    Icon(
-                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        if (playing) "Jeda" else "Putar",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    IconButton(onClick = {
-                        loop = !loop
-                        tick++
-                    }) {
+                Row(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size]
+                            tick++
+                        },
+                        modifier = Modifier.height(40.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("${speed}×".replace(".0×", "×"), color = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            loop = !loop
+                            tick++
+                        },
+                        modifier = Modifier.size(40.dp),
+                    ) {
                         Icon(
                             Icons.Filled.Repeat,
                             if (loop) "Ulang: nyala" else "Ulang: mati",
@@ -439,40 +456,62 @@ private fun PlayingVideo(
                 }
             }
             // Slider paling bawah, tepat di atas bar aksi.
-            Slider(
-                value = shown.toFloat(),
-                onValueChange = {
+            SeekBar(
+                fraction = seekFraction,
+                onChange = { f ->
                     dragging = true
-                    dragPos = it.toLong()
+                    dragPos = (f * durationMs).toLong()
                 },
-                onValueChangeFinished = {
+                onFinish = {
                     player.seekTo(dragPos)
                     positionMs = dragPos
                     dragging = false
                     tick++
                 },
-                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                modifier = Modifier.fillMaxWidth(),
-                thumb = {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
-                },
-                track = {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.3f)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                                .fillMaxHeight()
-                                .background(Color.White),
-                        )
-                    }
-                },
+                modifier = Modifier.fillMaxWidth().height(24.dp),
             )
         }
+    }
+}
+
+/**
+ * Bar durasi buatan sendiri (bukan Slider bawaan) supaya garis dan bulatannya selalu pas:
+ * pusat bulatan = ujung garis yang terisi, dan di kedua ujung bulatan tidak keluar dari bar.
+ */
+@Composable
+private fun SeekBar(
+    fraction: Float,
+    onChange: (Float) -> Unit,
+    onFinish: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val onChangeNow by rememberUpdatedState(onChange)
+    val onFinishNow by rememberUpdatedState(onFinish)
+    Canvas(
+        modifier.pointerInput(Unit) {
+            val r = 5.dp.toPx()
+            fun fractionAt(x: Float): Float =
+                ((x - r) / (size.width - 2 * r).coerceAtLeast(1f)).coerceIn(0f, 1f)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                onChangeNow(fractionAt(down.position.x))
+                drag(down.id) { change ->
+                    change.consume()
+                    onChangeNow(fractionAt(change.position.x))
+                }
+                onFinishNow()
+            }
+        },
+    ) {
+        val r = 5.dp.toPx()
+        val cy = size.height / 2f
+        val left = r
+        val right = size.width - r
+        val x = left + fraction.coerceIn(0f, 1f) * (right - left)
+        val stroke = 3.dp.toPx()
+        drawLine(Color.White.copy(alpha = 0.3f), Offset(left, cy), Offset(right, cy), stroke, StrokeCap.Round)
+        drawLine(Color.White, Offset(left, cy), Offset(x, cy), stroke, StrokeCap.Round)
+        drawCircle(Color.White, r, Offset(x, cy))
     }
 }
