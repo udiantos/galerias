@@ -242,6 +242,7 @@ fun ViewerScreen(
                     if (m.isVideo) {
                         VideoPage(
                             m,
+                            isCurrent = pager.settledPage == page,
                             showControls = showBars && abs(dragY) < 1f,
                             onTap = { showBars = !showBars },
                             setBars = { showBars = it },
@@ -323,7 +324,8 @@ fun ViewerScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    // Untuk video latarnya dipegang pemutar (gradien) supaya menyatu dengan kontrol.
+                    .background(Color.Black.copy(alpha = if (item.isVideo) 0f else 0.55f))
                     .navigationBarsPadding()
                     .padding(8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,

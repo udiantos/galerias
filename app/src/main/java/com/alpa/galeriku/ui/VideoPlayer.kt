@@ -13,7 +13,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,18 +99,60 @@ private fun openExternal(ctx: Context, item: MediaItem) {
  * jadi menggeser antar item tetap ringan). Pemutar baru dibuat saat tombol putar diketuk dan
  * dilepas lagi begitu halaman ditinggalkan.
  */
+/** Perkiraan tinggi bar aksi penampil (tanpa inset navigasi). Cukup kira-kira: latarnya menyatu. */
+private val ACTION_BAR_SPACE = 80.dp
+
+/**
+ * Latar gradien di dasar layar yang menyatu dengan bar aksi penampil (bar itu dibuat transparan
+ * untuk video), jadi tidak ada garis pemisah. [content] ditaruh tepat di atas bar aksi.
+ */
+@Composable
+private fun BoxScope.BottomScrim(visible: Boolean, content: @Composable ColumnScope.() -> Unit = {}) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.align(Alignment.BottomCenter),
+        enter = fadeIn(),
+        exit = fadeOut(),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.5f),
+                            Color.Black.copy(alpha = 0.7f),
+                        ),
+                    ),
+                )
+                .padding(top = 24.dp)
+                .navigationBarsPadding()
+                .padding(bottom = ACTION_BAR_SPACE)
+                .padding(horizontal = 12.dp),
+            content = content,
+        )
+    }
+}
+
+/**
+ * Halaman video di penampil. Video langsung diputar saat halamannya jadi halaman aktif
+ * ([isCurrent]); halaman tetangga yang baru terlihat saat menggeser hanya menampilkan thumbnail,
+ * jadi tidak ada suara dari video yang belum dituju. Pemutar dilepas begitu halaman ditinggalkan.
+ */
 @Composable
 fun VideoPage(
     item: MediaItem,
+    isCurrent: Boolean,
     showControls: Boolean,
     onTap: () -> Unit,
     setBars: (Boolean) -> Unit,
 ) {
     val ctx = LocalContext.current
     var started by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id, isCurrent) { if (isCurrent) started = true }
 
     if (!started) {
-        // Tanpa tombol: ketuk di tengah untuk memutar, ketuk di tempat lain untuk menampilkan/menyembunyikan bar.
         Box(
             Modifier
                 .fillMaxSize()
@@ -125,6 +169,7 @@ fun VideoPage(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
+            // Ketuk di tengah untuk memutar (dipakai kalau pemutaran otomatis gagal).
             Box(
                 Modifier
                     .fillMaxWidth(0.4f)
@@ -134,6 +179,7 @@ fun VideoPage(
                         indication = null,
                     ) { started = true },
             )
+            BottomScrim(visible = showControls)
         }
     } else {
         PlayingVideo(
@@ -201,8 +247,6 @@ private fun PlayingVideo(
     var dragPos by remember { mutableLongStateOf(0L) }
     // Petunjuk "+10 dtk" / "-10 dtk"; angka kedua supaya ketukan berulang memulai ulang timer.
     var hint by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    // Ikon play/pause yang muncul sebentar di tengah setelah ketukan (true = sedang diputar).
-    var flash by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
     // Naik setiap pengguna menyentuh kontrol, supaya hitung mundur sembunyi-otomatis mulai ulang.
     var tick by remember { mutableIntStateOf(0) }
 
@@ -268,13 +312,6 @@ private fun PlayingVideo(
         }
     }
 
-    LaunchedEffect(flash) {
-        if (flash != null) {
-            delay(550)
-            flash = null
-        }
-    }
-
     // Kontrol dan bar disembunyikan 3 detik setelah video diputar; muncul lagi saat dijeda/selesai.
     val playing = playWhenReady && !ended
     LaunchedEffect(playing) { if (!playing) setBarsNow(true) }
@@ -301,7 +338,6 @@ private fun PlayingVideo(
             playWhenReady -> player.pause()
             else -> player.play()
         }
-        flash = player.playWhenReady to ((flash?.second ?: 0) + 1)
         tick++
     }
 
@@ -351,28 +387,6 @@ private fun PlayingVideo(
                 .pointerInput(player) { detectTapGestures(onTap = { togglePlay() }) },
         )
 
-        AnimatedVisibility(
-            visible = flash != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) {
-            Box(
-                Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.5f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                val nowPlaying = flash?.first ?: playing
-                Icon(
-                    if (nowPlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                    if (nowPlaying) "Putar" else "Jeda",
-                    tint = Color.White,
-                    modifier = Modifier.size(40.dp),
-                )
-            }
-        }
-
         hint?.let { (text, _) ->
             Text(
                 text,
@@ -385,74 +399,33 @@ private fun PlayingVideo(
             )
         }
 
-        AnimatedVisibility(
-            visible = showControls,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = fadeIn(),
-            exit = fadeOut(),
-        ) {
-            // Bar aksi penampil ada di paling bawah, jadi kontrol ditaruh di atasnya.
-            // Tanpa kartu: hanya gradien tipis supaya tulisan tetap terbaca.
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 84.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
-                    .padding(start = 16.dp, end = 16.dp, top = 24.dp),
-            ) {
-                val shown = (if (dragging) dragPos else positionMs).coerceIn(0L, durationMs)
-                val fraction = if (durationMs > 0) shown.toFloat() / durationMs else 0f
-                Slider(
-                    value = shown.toFloat(),
-                    onValueChange = {
-                        dragging = true
-                        dragPos = it.toLong()
-                    },
-                    onValueChangeFinished = {
-                        player.seekTo(dragPos)
-                        positionMs = dragPos
-                        dragging = false
-                        tick++
-                    },
-                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                    modifier = Modifier.fillMaxWidth(),
-                    thumb = {
-                        Box(Modifier.size(14.dp).clip(CircleShape).background(Color.White))
-                    },
-                    track = {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.3f)),
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                                    .fillMaxHeight()
-                                    .background(Color.White),
-                            )
-                        }
-                    },
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${fmtDuration(shown)} / ${fmtDuration(durationMs)}",
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.weight(1f))
+        BottomScrim(visible = showControls) {
+            val shown = (if (dragging) dragPos else positionMs).coerceIn(0L, durationMs)
+            val fraction = if (durationMs > 0) shown.toFloat() / durationMs else 0f
+            // Baris atas: kecepatan | waktu + putar/jeda (di tengah) | ulang.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     TextButton(onClick = {
                         speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size]
                         tick++
                     }) {
                         Text("${speed}×".replace(".0×", "×"), color = Color.White)
                     }
+                }
+                Text(
+                    "${fmtDuration(shown)} / ${fmtDuration(durationMs)}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                IconButton(onClick = { togglePlay() }) {
+                    Icon(
+                        if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        if (playing) "Jeda" else "Putar",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     IconButton(onClick = {
                         loop = !loop
                         tick++
@@ -465,6 +438,41 @@ private fun PlayingVideo(
                     }
                 }
             }
+            // Slider paling bawah, tepat di atas bar aksi.
+            Slider(
+                value = shown.toFloat(),
+                onValueChange = {
+                    dragging = true
+                    dragPos = it.toLong()
+                },
+                onValueChangeFinished = {
+                    player.seekTo(dragPos)
+                    positionMs = dragPos
+                    dragging = false
+                    tick++
+                },
+                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+                thumb = {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                },
+                track = {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.3f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(Color.White),
+                        )
+                    }
+                },
+            )
         }
     }
 }
