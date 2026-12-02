@@ -59,13 +59,13 @@ object WaCleaner {
             .sortedByDescending { it.size }
     }
 
-    private fun subLabel(sub: String): String = when (sub) {
+    fun subLabel(sub: String): String = when (sub) {
         "" -> "Diterima"
         "Sent" -> "Terkirim"
         else -> sub
     }
 
-    private fun categoryLabel(folder: String): String {
+    fun categoryLabel(folder: String): String {
         val base = folder.removePrefix("WhatsApp Business ").removePrefix("WhatsApp ").trim()
         return when (base) {
             "Images" -> "Gambar"

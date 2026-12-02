@@ -56,7 +56,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +72,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.alpa.galeriku.GalleryViewModel
 import com.alpa.galeriku.data.ExternalMedia
 import com.alpa.galeriku.data.ExternalRequest
+import com.alpa.galeriku.data.FileKinds
 import com.alpa.galeriku.data.FileOps
+import com.alpa.galeriku.data.WaCleaner
+import com.alpa.galeriku.data.WaFiles
 import com.alpa.galeriku.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -196,6 +202,28 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var openAlbum by remember { mutableStateOf<AlbumRef?>(null) }
     var pickerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var waOpen by remember { mutableStateOf<WaRef?>(null) }
+    // Pembersih WhatsApp mode Lengkap (baca folder langsung, abaikan .nomedia).
+    var waExtended by rememberSaveable { mutableStateOf(false) }
+    var allFiles by remember { mutableStateOf(WaFiles.hasAccess()) }
+    val waExt = remember { WaExtState() }
+    var extDeleteTarget by remember { mutableStateOf<List<MediaItem>?>(null) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allFiles = WaFiles.hasAccess() }
+
+    // Pindai folder WhatsApp saat mode Lengkap dibuka (dan setiap kali diminta ulang).
+    LaunchedEffect(tab, waExtended, allFiles, waExt.version) {
+        if (tab == Page.WA_CLEANER && waExtended && allFiles) {
+            waExt.scanning = true
+            try {
+                waExt.categories = withContext(Dispatchers.IO) { WaFiles.scan(WaCleaner.BUSINESS) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                waExt.categories = emptyList()
+            } finally {
+                waExt.scanning = false
+            }
+        }
+    }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -311,6 +339,36 @@ private fun GalleryMain(vm: GalleryViewModel) {
         move = { folderOp = FolderOp(it, true) },
         copy = { folderOp = FolderOp(it, false) },
         rename = { renameTarget = it },
+    )
+
+    // Mode Lengkap: file dibaca langsung. Foto/video dibuka di penampil; file lain lewat aplikasi lain.
+    fun openExt(items: List<MediaItem>, index: Int) {
+        val item = items.getOrNull(index) ?: return
+        if (FileKinds.isMedia(item.name)) {
+            val media = items.filter { FileKinds.isMedia(it.name) }
+            val at = media.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+            viewer = ViewerRequest(media, at, false, external = true)
+        } else {
+            try {
+                val view = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(item.uri, context.contentResolver.getType(item.uri) ?: "*/*")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(view, null))
+            } catch (e: Exception) {
+                scope.launch { snackbar.showSnackbar("Tidak ada aplikasi untuk membuka file ini") }
+            }
+        }
+    }
+
+    val extActions = GalleryActions(
+        open = { items, index, _ -> openExt(items, index) },
+        delete = { extDeleteTarget = it },
+        deleteForever = { extDeleteTarget = it },
+        addToAlbum = {},
+        move = {},
+        copy = {},
+        rename = {},
     )
 
     // Pembersih: hapus selalu permanen (ruang benar-benar bebas); penampil dari pembersih ikut aturan ini.
@@ -475,7 +533,47 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     tab == Page.WA_CLEANER -> {
                         val ref = waOpen
                         if (ref == null) {
-                            WaCleanerScreen(vm, onBack = { tab = mainTab }, onOpen = { waOpen = it })
+                            WaCleanerScreen(
+                                vm = vm,
+                                ext = waExt,
+                                extended = waExtended,
+                                allFiles = allFiles,
+                                onExtendedChange = { waExtended = it },
+                                onBack = { tab = mainTab },
+                                onOpen = { waOpen = it },
+                            )
+                        } else if (waExtended) {
+                            val loaded by produceState<List<MediaItem>?>(null, ref, waExt.version) {
+                                value = try {
+                                    withContext(Dispatchers.IO) {
+                                        WaFiles.list(context, WaCleaner.BUSINESS, ref.category, ref.sub)
+                                    }
+                                } catch (e: Exception) {
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    emptyList()
+                                }
+                            }
+                            val cat = waExt.categories?.firstOrNull { it.dir == ref.category }
+                            val group = ref.sub?.let { s -> cat?.groups?.firstOrNull { it.subKey == s } }
+                            val catLabel = cat?.label ?: WaCleaner.categoryLabel(ref.category)
+                            val snapshot = loaded
+                            // Semua sudah terhapus: kembali ke ringkasan.
+                            LaunchedEffect(snapshot) {
+                                if (snapshot != null && snapshot.isEmpty()) waOpen = null
+                            }
+                            MediaScreen(
+                                title = if (ref.sub != null) {
+                                    "$catLabel · ${group?.subLabel ?: WaCleaner.subLabel(ref.sub)}"
+                                } else {
+                                    catLabel
+                                },
+                                items = snapshot.orEmpty(),
+                                vm = vm,
+                                actions = extActions,
+                                cleaner = true,
+                                onBack = { waOpen = null },
+                                emptyText = if (snapshot == null) "Memuat…" else "Kosong",
+                            )
                         } else {
                             val cat = vm.waBusiness.firstOrNull { it.key == ref.category }
                             val group = ref.sub?.let { s -> cat?.groups?.firstOrNull { it.subKey == s } }
@@ -564,6 +662,41 @@ private fun GalleryMain(vm: GalleryViewModel) {
                 if (clean.isNotBlank()) requestWrite(listOf(item), null, clean + ext)
             },
             onDismiss = { renameTarget = null },
+        )
+    }
+
+    extDeleteTarget?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { extDeleteTarget = null },
+            title = { Text("Hapus ${targets.size} file?") },
+            text = {
+                Text(
+                    "${fmtSize(context, targets.sumOf { it.size })} akan dihapus permanen dari penyimpanan " +
+                        "dan tidak bisa dipulihkan. Di chat WhatsApp, media itu akan tampil sebagai " +
+                        "tidak tersedia lagi."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    extDeleteTarget = null
+                    scope.launch {
+                        busy = "Menghapus ${targets.size} file…"
+                        val r = withContext(Dispatchers.IO) {
+                            WaFiles.delete(context, targets) {
+                                // Galeri dimuat ulang setelah pemindaian ulang selesai.
+                                Handler(Looper.getMainLooper()).post { vm.refresh() }
+                            }
+                        }
+                        busy = null
+                        waExt.version++
+                        snackbar.showSnackbar(
+                            "${r.ok} file dihapus (${fmtSize(context, r.freed)})" +
+                                if (r.failed > 0) ", ${r.failed} gagal" else ""
+                        )
+                    }
+                }) { Text("Hapus permanen") }
+            },
+            dismissButton = { TextButton(onClick = { extDeleteTarget = null }) { Text("Batal") } },
         )
     }
 

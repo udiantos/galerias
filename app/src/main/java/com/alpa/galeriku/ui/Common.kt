@@ -38,7 +38,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.alpa.galeriku.data.FileKinds
 import com.alpa.galeriku.data.thumbRequest
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -98,19 +101,44 @@ fun Thumb(
     ) {
         val ctx = LocalContext.current
         val request = remember(item.id) { thumbRequest(ctx, item, 256) }
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = if (selected) {
-                Modifier
-                    .fillMaxSize()
-                    .padding(10.dp)
-                    .clip(RoundedCornerShape(8.dp))
-            } else {
-                Modifier.fillMaxSize()
-            },
-        )
+        val imageModifier = if (selected) {
+            Modifier
+                .fillMaxSize()
+                .padding(10.dp)
+                .clip(RoundedCornerShape(8.dp))
+        } else {
+            Modifier.fillMaxSize()
+        }
+        if (item.id < 0 && !FileKinds.isMedia(item.name)) {
+            // File non-media dari mode lengkap (dokumen, .was, dll.): kotak dengan ekstensi dan nama.
+            Column(
+                imageModifier
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    FileKinds.extOf(item.name).uppercase().take(5).ifEmpty { "FILE" },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    item.name,
+                    fontSize = 9.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = imageModifier,
+            )
+        }
 
         if (item.isVideo) {
             Row(
@@ -122,7 +150,9 @@ fun Thumb(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.PlayArrow, null, Modifier.size(12.dp), tint = Color.White)
-                Text(fmtDuration(item.durationMs), color = Color.White, fontSize = 11.sp)
+                if (item.durationMs > 0) {
+                    Text(fmtDuration(item.durationMs), color = Color.White, fontSize = 11.sp)
+                }
             }
         }
 
