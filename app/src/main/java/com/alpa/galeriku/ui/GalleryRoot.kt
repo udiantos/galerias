@@ -195,6 +195,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var openAlbum by remember { mutableStateOf<AlbumRef?>(null) }
     var pickerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var waOpen by remember { mutableStateOf<WaRef?>(null) }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -312,13 +313,31 @@ private fun GalleryMain(vm: GalleryViewModel) {
         rename = { renameTarget = it },
     )
 
+    // Pembersih: hapus selalu permanen (ruang benar-benar bebas); penampil dari pembersih ikut aturan ini.
+    val cleanerActions = GalleryActions(
+        open = { items, index, trash -> viewer = ViewerRequest(items, index, trash, permanent = true) },
+        delete = { doDeleteForever(it) },
+        deleteForever = { doDeleteForever(it) },
+        addToAlbum = actions.addToAlbum,
+        move = actions.move,
+        copy = actions.copy,
+        rename = actions.rename,
+    )
+
     BackHandler(enabled = openAlbum != null) {
         openAlbum = null
+    }
+    // Di dalam pembersih: dari daftar isi kembali ke ringkasan.
+    BackHandler(enabled = openAlbum == null && tab == Page.WA_CLEANER && waOpen != null) {
+        waOpen = null
     }
     // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Foto/Video/Album kembali ke Semua.
     BackHandler(
         enabled = openAlbum == null &&
-            (tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS),
+            (
+                tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS ||
+                    (tab == Page.WA_CLEANER && waOpen == null)
+                ),
     ) { tab = mainTab }
     BackHandler(
         enabled = openAlbum == null &&
@@ -334,7 +353,10 @@ private fun GalleryMain(vm: GalleryViewModel) {
             mainTab = page
             tab = page
         },
-        onOpen = { page -> tab = page },
+        onOpen = { page ->
+            if (page == Page.WA_CLEANER) waOpen = null
+            tab = page
+        },
     )
 
     // Geser kiri/kanan untuk pindah antara Semua, Foto, Video, dan Album.
@@ -450,6 +472,29 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             }
                         },
                     )
+                    tab == Page.WA_CLEANER -> {
+                        val ref = waOpen
+                        if (ref == null) {
+                            WaCleanerScreen(vm, onBack = { tab = mainTab }, onOpen = { waOpen = it })
+                        } else {
+                            val cat = vm.waBusiness.firstOrNull { it.key == ref.category }
+                            val group = ref.sub?.let { s -> cat?.groups?.firstOrNull { it.subKey == s } }
+                            val list = if (ref.sub != null) group?.items.orEmpty() else cat?.items.orEmpty()
+                            // Semua sudah terhapus: kembali ke ringkasan.
+                            LaunchedEffect(list.isEmpty(), vm.loaded) {
+                                if (vm.loaded && list.isEmpty()) waOpen = null
+                            }
+                            MediaScreen(
+                                title = if (group != null) "${cat?.label} · ${group.subLabel}" else cat?.label.orEmpty(),
+                                items = list,
+                                vm = vm,
+                                actions = cleanerActions,
+                                cleaner = true,
+                                onBack = { waOpen = null },
+                                emptyText = "Kosong",
+                            )
+                        }
+                    }
                     else -> SettingsScreen(vm, onBack = { tab = mainTab })
                 }
             }
@@ -460,7 +505,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
             ViewerScreen(
                 req = request,
                 vm = vm,
-                actions = actions,
+                actions = if (request.permanent) cleanerActions else actions,
                 onClose = { viewer = null },
             )
         }

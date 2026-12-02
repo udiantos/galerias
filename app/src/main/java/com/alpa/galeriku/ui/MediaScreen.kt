@@ -263,6 +263,8 @@ fun MediaScreen(
     vm: GalleryViewModel,
     actions: GalleryActions,
     trashMode: Boolean = false,
+    /** Mode pembersih: urut terbesar dulu, lencana ukuran, dan hapus selalu permanen. */
+    cleaner: Boolean = false,
     customAlbum: String? = null,
     subtitle: String? = null,
     emptyText: String = "Belum ada foto",
@@ -283,8 +285,11 @@ fun MediaScreen(
     val gridState = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
 
-    val sortBy = vm.settings.sortBy
-    val asc = vm.settings.sortAsc
+    // Mode pembersih punya urutan sendiri (terbesar dulu) dan tidak mengubah setelan urutan global.
+    var cleanSortBy by rememberSaveable { mutableIntStateOf(2) }
+    var cleanAsc by rememberSaveable { mutableStateOf(false) }
+    val sortBy = if (cleaner) cleanSortBy else vm.settings.sortBy
+    val asc = if (cleaner) cleanAsc else vm.settings.sortAsc
 
     val display by produceState(DisplayData.EMPTY, items, query, filter, sortBy, asc, trashMode) {
         value = withContext(Dispatchers.Default) {
@@ -415,7 +420,15 @@ fun MediaScreen(
                     }
                 },
                 actions = {
-                    if (trashMode) {
+                    if (cleaner) {
+                        IconButton(onClick = { selected = display.media.map { it.id }.toSet() }) {
+                            Icon(Icons.Filled.SelectAll, "Pilih semua")
+                        }
+                        IconButton(onClick = {
+                            actions.deleteForever(currentSelected())
+                            selected = emptySet()
+                        }) { Icon(Icons.Filled.DeleteForever, "Hapus permanen") }
+                    } else if (trashMode) {
                         IconButton(onClick = { selected = display.media.map { it.id }.toSet() }) {
                             Icon(Icons.Filled.SelectAll, "Pilih semua")
                         }
@@ -582,7 +595,7 @@ fun MediaScreen(
                                         text = { Text(label) },
                                         onClick = {
                                             sortMenu = false
-                                            vm.updateSettings { it.copy(sortBy = v) }
+                                            if (cleaner) cleanSortBy = v else vm.updateSettings { it.copy(sortBy = v) }
                                         },
                                         trailingIcon = {
                                             if (sortBy == v) Icon(Icons.Filled.Check, null)
@@ -594,7 +607,7 @@ fun MediaScreen(
                                     text = { Text(if (asc) "Urutan: menaik" else "Urutan: menurun") },
                                     onClick = {
                                         sortMenu = false
-                                        vm.updateSettings { it.copy(sortAsc = !it.sortAsc) }
+                                        if (cleaner) cleanAsc = !cleanAsc else vm.updateSettings { it.copy(sortAsc = !it.sortAsc) }
                                     },
                                 )
                             }
@@ -741,8 +754,14 @@ fun MediaScreen(
                             is HeaderEntry -> DateHeader(entry.label, entry.count)
                             is MediaEntry -> {
                                 val item = entry.item
+                                val sizeText = if (cleaner) {
+                                    remember(item.id, item.size) { fmtSize(sizeCtx, item.size) }
+                                } else {
+                                    null
+                                }
                                 Thumb(
                                     item = item,
+                                    sizeText = sizeText,
                                     favorite = item.id in vm.favorites,
                                     selected = item.id in selected,
                                     selecting = selecting,

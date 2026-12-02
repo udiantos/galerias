@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Image
@@ -60,6 +61,7 @@ object Page {
     const val SETTINGS = 4
     const val VIDEOS = 5
     const val ALL = 6
+    const val WA_CLEANER = 7
 }
 
 /** current = halaman aktif; onSelect = pindah halaman utama; onOpen = buka halaman sekunder (ada tombol kembali). */
@@ -150,6 +152,7 @@ fun PageMoreMenu(
             listOf(
                 Triple(Page.FAVORITES, "Favorit", Icons.Filled.Favorite),
                 Triple(Page.TRASH, "Sampah", Icons.Filled.Delete),
+                Triple(Page.WA_CLEANER, "Pembersih WhatsApp", Icons.Filled.CleaningServices),
                 Triple(Page.SETTINGS, "Setelan", Icons.Filled.Settings),
             ).forEach { (page, label, icon) ->
                 DropdownMenuItem(

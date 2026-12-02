@@ -64,6 +64,8 @@ class ViewerRequest(
     val index: Int,
     val trash: Boolean,
     val external: Boolean = false,
+    /** Dibuka dari pembersih: hapus selalu permanen supaya ruangnya benar-benar bebas. */
+    val permanent: Boolean = false,
 )
 
 /** Ukuran file ringkas, misalnya "45,3 GB". Sama dengan format di dialog Info. */
@@ -86,6 +88,8 @@ fun Thumb(
     selected: Boolean,
     selecting: Boolean,
     onClick: () -> Unit,
+    /** Kalau diisi, ukuran file ditampilkan sebagai lencana di pojok kanan atas (mode pembersih). */
+    sizeText: String? = null,
 ) {
     Box(
         Modifier
@@ -120,6 +124,19 @@ fun Thumb(
                 Icon(Icons.Filled.PlayArrow, null, Modifier.size(12.dp), tint = Color.White)
                 Text(fmtDuration(item.durationMs), color = Color.White, fontSize = 11.sp)
             }
+        }
+
+        if (sizeText != null) {
+            Text(
+                sizeText,
+                color = Color.White,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
         }
 
         if (favorite && !selecting) {

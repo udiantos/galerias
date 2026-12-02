@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alpa.galeriku.data.AppSettings
 import com.alpa.galeriku.data.Backup
+import com.alpa.galeriku.data.WaCategory
+import com.alpa.galeriku.data.WaCleaner
 import com.alpa.galeriku.data.BackupData
 import com.alpa.galeriku.data.LocalStore
 import com.alpa.galeriku.data.MediaItem
@@ -83,6 +85,11 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             .groupBy { it.folder.ifBlank { "Lainnya" } }
             .toList()
             .sortedByDescending { it.second.size }
+    }
+
+    /** Media WhatsApp Business per jenis dan asal. Baru dihitung saat pembersih dibuka. */
+    val waBusiness: List<WaCategory> by derivedStateOf {
+        WaCleaner.analyze(visible, WaCleaner.BUSINESS)
     }
 
     /** Urutan sesuai pilihan pengguna; yang belum pernah diatur ikut di belakang dengan urutan bawaan. */

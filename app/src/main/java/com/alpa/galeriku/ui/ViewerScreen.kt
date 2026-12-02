@@ -169,7 +169,7 @@ fun ViewerScreen(
     val upLabel = when (upAction) {
         SwipeUp.INFO -> "Tampilkan info"
         SwipeUp.DELETE ->
-            if (req.trash || vm.settings.permanentDelete) "Hapus permanen" else "Pindahkan ke sampah"
+            if (req.trash || req.permanent || vm.settings.permanentDelete) "Hapus permanen" else "Pindahkan ke sampah"
         SwipeUp.FAVORITE ->
             if (item.id in vm.favorites) "Hapus dari favorit" else "Tambahkan ke favorit"
         SwipeUp.SHARE -> "Bagikan"
