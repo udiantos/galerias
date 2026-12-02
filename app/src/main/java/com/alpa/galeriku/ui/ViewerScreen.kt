@@ -240,7 +240,12 @@ fun ViewerScreen(
                         ),
                 ) {
                     if (m.isVideo) {
-                        VideoPage(m, showControls = showBars && abs(dragY) < 1f, onTap = { showBars = !showBars })
+                        VideoPage(
+                            m,
+                            showControls = showBars && abs(dragY) < 1f,
+                            onTap = { showBars = !showBars },
+                            setBars = { showBars = it },
+                        )
                     } else {
                         ZoomableImage(
                             uri = m.uri,

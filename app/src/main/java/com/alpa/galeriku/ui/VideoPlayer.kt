@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,11 +98,17 @@ private fun openExternal(ctx: Context, item: MediaItem) {
  * dilepas lagi begitu halaman ditinggalkan.
  */
 @Composable
-fun VideoPage(item: MediaItem, showControls: Boolean, onTap: () -> Unit) {
+fun VideoPage(
+    item: MediaItem,
+    showControls: Boolean,
+    onTap: () -> Unit,
+    setBars: (Boolean) -> Unit,
+) {
     val ctx = LocalContext.current
     var started by remember(item.id) { mutableStateOf(false) }
 
     if (!started) {
+        // Tanpa tombol: ketuk di tengah untuk memutar, ketuk di tempat lain untuk menampilkan/menyembunyikan bar.
         Box(
             Modifier
                 .fillMaxSize()
@@ -115,20 +127,20 @@ fun VideoPage(item: MediaItem, showControls: Boolean, onTap: () -> Unit) {
             )
             Box(
                 Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { started = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.PlayArrow, "Putar", tint = Color.White, modifier = Modifier.size(44.dp))
-            }
+                    .fillMaxWidth(0.4f)
+                    .fillMaxHeight(0.3f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { started = true },
+            )
         }
     } else {
         PlayingVideo(
             item = item,
             showControls = showControls,
             onTap = onTap,
+            setBars = setBars,
             onError = {
                 // Format tidak didukung pemutar bawaan: serahkan ke aplikasi lain seperti dulu.
                 started = false
@@ -138,15 +150,18 @@ fun VideoPage(item: MediaItem, showControls: Boolean, onTap: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayingVideo(
     item: MediaItem,
     showControls: Boolean,
     onTap: () -> Unit,
+    setBars: (Boolean) -> Unit,
     onError: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val onErrorNow by rememberUpdatedState(onError)
+    val setBarsNow by rememberUpdatedState(setBars)
 
     val player = remember(item.id) {
         ExoPlayer.Builder(ctx)
@@ -186,6 +201,10 @@ private fun PlayingVideo(
     var dragPos by remember { mutableLongStateOf(0L) }
     // Petunjuk "+10 dtk" / "-10 dtk"; angka kedua supaya ketukan berulang memulai ulang timer.
     var hint by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    // Ikon play/pause yang muncul sebentar di tengah setelah ketukan (true = sedang diputar).
+    var flash by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    // Naik setiap pengguna menyentuh kontrol, supaya hitung mundur sembunyi-otomatis mulai ulang.
+    var tick by remember { mutableIntStateOf(0) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -249,10 +268,28 @@ private fun PlayingVideo(
         }
     }
 
+    LaunchedEffect(flash) {
+        if (flash != null) {
+            delay(550)
+            flash = null
+        }
+    }
+
+    // Kontrol dan bar disembunyikan 3 detik setelah video diputar; muncul lagi saat dijeda/selesai.
+    val playing = playWhenReady && !ended
+    LaunchedEffect(playing) { if (!playing) setBarsNow(true) }
+    LaunchedEffect(showControls, playing, dragging, tick) {
+        if (showControls && playing && !dragging) {
+            delay(3_000)
+            setBarsNow(false)
+        }
+    }
+
     fun seekBy(deltaMs: Long) {
         val limit = if (player.duration > 0) player.duration else Long.MAX_VALUE
         player.seekTo((player.currentPosition + deltaMs).coerceIn(0L, limit))
         positionMs = player.currentPosition
+        tick++
     }
 
     fun togglePlay() {
@@ -264,6 +301,8 @@ private fun PlayingVideo(
             playWhenReady -> player.pause()
             else -> player.play()
         }
+        flash = player.playWhenReady to ((flash?.second ?: 0) + 1)
+        tick++
     }
 
     val ratio = if (videoSize.width > 0 && videoSize.height > 0) {
@@ -290,7 +329,7 @@ private fun PlayingVideo(
     ) {
         AndroidView(
             factory = { c -> TextureView(c).also { player.setVideoTextureView(it) } },
-            update = { it.keepScreenOn = playWhenReady && !ended },
+            update = { it.keepScreenOn = playing },
             modifier = Modifier.aspectRatio(ratio),
         )
 
@@ -302,6 +341,36 @@ private fun PlayingVideo(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+
+        // Area ketuk di tengah: play/pause (tanpa tombol, tanpa jeda tunggu ketukan ganda).
+        Box(
+            Modifier
+                .fillMaxWidth(0.4f)
+                .fillMaxHeight(0.3f)
+                .pointerInput(player) { detectTapGestures(onTap = { togglePlay() }) },
+        )
+
+        AnimatedVisibility(
+            visible = flash != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(
+                Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val nowPlaying = flash?.first ?: playing
+                Icon(
+                    if (nowPlaying) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                    if (nowPlaying) "Putar" else "Jeda",
+                    tint = Color.White,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
         }
 
         hint?.let { (text, _) ->
@@ -323,56 +392,71 @@ private fun PlayingVideo(
             exit = fadeOut(),
         ) {
             // Bar aksi penampil ada di paling bawah, jadi kontrol ditaruh di atasnya.
+            // Tanpa kartu: hanya gradien tipis supaya tulisan tetap terbaca.
             Column(
                 Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(bottom = 84.dp)
-                    .padding(horizontal = 12.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
+                    .padding(start = 16.dp, end = 16.dp, top = 24.dp),
             ) {
                 val shown = (if (dragging) dragPos else positionMs).coerceIn(0L, durationMs)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(fmtDuration(shown), color = Color.White, style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = shown.toFloat(),
-                        onValueChange = {
-                            dragging = true
-                            dragPos = it.toLong()
-                        },
-                        onValueChangeFinished = {
-                            player.seekTo(dragPos)
-                            positionMs = dragPos
-                            dragging = false
-                        },
-                        valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp),
-                    )
-                    Text(fmtDuration(durationMs), color = Color.White, style = MaterialTheme.typography.bodySmall)
-                }
+                val fraction = if (durationMs > 0) shown.toFloat() / durationMs else 0f
+                Slider(
+                    value = shown.toFloat(),
+                    onValueChange = {
+                        dragging = true
+                        dragPos = it.toLong()
+                    },
+                    onValueChangeFinished = {
+                        player.seekTo(dragPos)
+                        positionMs = dragPos
+                        dragging = false
+                        tick++
+                    },
+                    valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                    thumb = {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(Color.White))
+                    },
+                    track = {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.3f)),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                    .fillMaxHeight()
+                                    .background(Color.White),
+                            )
+                        }
+                    },
+                )
                 Row(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Text(
+                        "${fmtDuration(shown)} / ${fmtDuration(durationMs)}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = {
                         speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.size]
+                        tick++
                     }) {
                         Text("${speed}×".replace(".0×", "×"), color = Color.White)
                     }
-                    IconButton(onClick = { togglePlay() }) {
-                        Icon(
-                            if (playWhenReady && !ended) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            if (playWhenReady && !ended) "Jeda" else "Putar",
-                            tint = Color.White,
-                            modifier = Modifier.size(32.dp),
-                        )
-                    }
-                    IconButton(onClick = { loop = !loop }) {
+                    IconButton(onClick = {
+                        loop = !loop
+                        tick++
+                    }) {
                         Icon(
                             Icons.Filled.Repeat,
                             if (loop) "Ulang: nyala" else "Ulang: mati",
