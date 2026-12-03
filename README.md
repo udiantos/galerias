@@ -54,3 +54,4 @@ Hasil: `app/build/outputs/apk/debug/app-release.apk`
 - Setelan: geser ke bawah di penampil (tutup) bisa dimatikan; geser ke atas bisa dimatikan lewat "Tidak ada"
 - Saat memilih item, tiap header tanggal punya tombol "Pilih semua" / "Batalkan" untuk seluruh item di tanggal itu
 - Judul halaman (Galeriku/Foto/Video/Album) berganti langsung saat geser antar halaman, tanpa animasi pudar
+- Media per chat (Pembersih WhatsApp › Tingkat lanjut): impor ekspor chat WhatsApp (.txt atau .zip, dengan media); nama file lampiran dicocokkan dengan folder WhatsApp sehingga terlihat media milik chat mana, lengkap dengan jumlah dan ukuran, dan bisa dihapus per chat. Yang disimpan hanya nama file, bukan isi pesan

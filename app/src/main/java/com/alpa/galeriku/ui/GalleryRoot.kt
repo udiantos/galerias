@@ -74,6 +74,9 @@ import com.alpa.galeriku.data.ExternalMedia
 import com.alpa.galeriku.data.ExternalRequest
 import com.alpa.galeriku.data.FileKinds
 import com.alpa.galeriku.data.FileOps
+import com.alpa.galeriku.data.WaChat
+import com.alpa.galeriku.data.WaChatParser
+import com.alpa.galeriku.data.WaChatStore
 import com.alpa.galeriku.data.WaCleaner
 import com.alpa.galeriku.data.WaFiles
 import com.alpa.galeriku.data.MediaItem
@@ -207,12 +210,19 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var allFiles by remember { mutableStateOf(WaFiles.hasAccess()) }
     val waExt = remember { WaExtState() }
     var extDeleteTarget by remember { mutableStateOf<List<MediaItem>?>(null) }
+    // Media per chat (dari ekspor chat WhatsApp).
+    val waChats = remember { WaChatsState() }
+    var waChatsPage by rememberSaveable { mutableStateOf(false) }
+    /** Chat yang dibuka: id chat, -1 = belum terkait chat manapun, null = daftar chat. */
+    var waChatSel by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingImport by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var chatRemove by remember { mutableStateOf<WaChat?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allFiles = WaFiles.hasAccess() }
 
     // Pindai folder WhatsApp saat mode Lengkap dibuka (dan setiap kali diminta ulang).
-    LaunchedEffect(tab, waExtended, allFiles, waExt.version) {
-        if (tab == Page.WA_CLEANER && waExtended && allFiles) {
+    LaunchedEffect(tab, waExtended, waChatsPage, allFiles, waExt.version) {
+        if (tab == Page.WA_CLEANER && waExtended && !waChatsPage && allFiles) {
             try {
                 waExt.scan(context, WaCleaner.BUSINESS)
             } catch (e: Exception) {
@@ -274,6 +284,55 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var renameTarget by remember { mutableStateOf<MediaItem?>(null) }
     var pendingWrite by remember { mutableStateOf<PendingWrite?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+
+    // Daftar chat yang pernah diimpor dimuat sekali.
+    LaunchedEffect(Unit) {
+        waChats.chats = withContext(Dispatchers.IO) { WaChatStore.load(context) }
+        waChats.loaded = true
+    }
+
+    // Cocokkan nama file di log chat dengan folder WhatsApp saat halaman media per chat dibuka.
+    LaunchedEffect(tab, waExtended, waChatsPage, allFiles, waChats.chats, waExt.version) {
+        if (tab == Page.WA_CLEANER && waExtended && waChatsPage && allFiles &&
+            waChats.loaded && waChats.chats.isNotEmpty()
+        ) {
+            waChats.computing = true
+            try {
+                val (totals, unknown) = WaFiles.chatTotals(
+                    context,
+                    WaCleaner.BUSINESS,
+                    WaChatStore.indexOf(waChats.chats),
+                )
+                waChats.totals = totals
+                waChats.unknown = unknown
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            } finally {
+                waChats.computing = false
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            busy = "Membaca ekspor chat…"
+            val result = try {
+                withContext(Dispatchers.IO) { WaChatParser.read(context, uri) }
+            } catch (e: Exception) {
+                null
+            }
+            busy = null
+            if (result == null || result.second.isEmpty()) {
+                snackbar.showSnackbar(
+                    "Tidak ada nama file media di berkas ini. Pastikan chat diekspor dengan media."
+                )
+            } else {
+                pendingImport = result
+            }
+        }
+    }
 
     val writeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -387,8 +446,21 @@ private fun GalleryMain(vm: GalleryViewModel) {
         waOpen = null
     }
     // Halaman tingkat lanjut: kembali ke halaman utama pembersih.
-    BackHandler(enabled = openAlbum == null && tab == Page.WA_CLEANER && waOpen == null && waExtended) {
+    BackHandler(
+        enabled = openAlbum == null && tab == Page.WA_CLEANER && waOpen == null && waExtended && !waChatsPage,
+    ) {
         waExtended = false
+    }
+    // Media per chat: dari isi sebuah chat ke daftar chat, lalu ke halaman tingkat lanjut.
+    BackHandler(
+        enabled = openAlbum == null && tab == Page.WA_CLEANER && waExtended && waChatsPage && waChatSel != null,
+    ) {
+        waChatSel = null
+    }
+    BackHandler(
+        enabled = openAlbum == null && tab == Page.WA_CLEANER && waExtended && waChatsPage && waChatSel == null,
+    ) {
+        waChatsPage = false
     }
     // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Foto/Video/Album kembali ke Semua.
     BackHandler(
@@ -416,6 +488,8 @@ private fun GalleryMain(vm: GalleryViewModel) {
             if (page == Page.WA_CLEANER) {
                 waOpen = null
                 waExtended = false
+                waChatsPage = false
+                waChatSel = null
             }
             tab = page
         },
@@ -536,13 +610,60 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     )
                     tab == Page.WA_CLEANER -> {
                         val ref = waOpen
-                        if (ref == null) {
+                        if (waExtended && waChatsPage) {
+                            val sel = waChatSel
+                            if (sel == null) {
+                                WaChatsScreen(
+                                    state = waChats,
+                                    allFiles = allFiles,
+                                    onBack = { waChatsPage = false },
+                                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                                    onOpen = { waChatSel = it },
+                                    onRemove = { chatRemove = it },
+                                )
+                            } else {
+                                val index = remember(waChats.chats) { WaChatStore.indexOf(waChats.chats) }
+                                val loaded by produceState<List<MediaItem>?>(null, sel, waExt.version, index) {
+                                    value = try {
+                                        WaFiles.chatItems(
+                                            context,
+                                            WaCleaner.BUSINESS,
+                                            index,
+                                            if (sel < 0) null else sel,
+                                        )
+                                    } catch (e: Exception) {
+                                        if (e is kotlinx.coroutines.CancellationException) throw e
+                                        emptyList()
+                                    }
+                                }
+                                val snapshot = loaded
+                                // Semua sudah terhapus: kembali ke daftar chat.
+                                LaunchedEffect(snapshot) {
+                                    if (snapshot != null && snapshot.isEmpty()) waChatSel = null
+                                }
+                                MediaScreen(
+                                    title = if (sel < 0) {
+                                        "Belum terkait chat manapun"
+                                    } else {
+                                        waChats.chats.firstOrNull { it.id == sel }?.name ?: "Chat"
+                                    },
+                                    items = snapshot.orEmpty(),
+                                    vm = vm,
+                                    actions = extActions,
+                                    cleaner = true,
+                                    onBack = { waChatSel = null },
+                                    emptyText = if (snapshot == null) "Memuat…" else "Kosong",
+                                )
+                            }
+                        } else if (ref == null) {
                             if (waExtended) {
                                 WaAdvancedScreen(
                                     ext = waExt,
                                     allFiles = allFiles,
+                                    chatCount = waChats.chats.size,
                                     onBack = { waExtended = false },
                                     onOpen = { waOpen = it },
+                                    onChats = { waChatsPage = true },
                                 )
                             } else {
                                 WaCleanerScreen(
@@ -670,6 +791,43 @@ private fun GalleryMain(vm: GalleryViewModel) {
                 if (clean.isNotBlank()) requestWrite(listOf(item), null, clean + ext)
             },
             onDismiss = { renameTarget = null },
+        )
+    }
+
+    pendingImport?.let { (defaultName, names) ->
+        NameDialog(
+            title = "Nama chat",
+            initial = defaultName,
+            confirmText = "Simpan",
+            label = "Nama chat",
+            onConfirm = { input ->
+                val name = input.trim().ifEmpty { defaultName }
+                waChats.chats = WaChatStore.merge(waChats.chats, name, names)
+                val snapshot = waChats.chats
+                pendingImport = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { WaChatStore.save(context, snapshot) }
+                    snackbar.showSnackbar("${names.size} file media tercatat untuk \"$name\"")
+                }
+            },
+            onDismiss = { pendingImport = null },
+        )
+    }
+
+    chatRemove?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { chatRemove = null },
+            title = { Text("Hapus \"${chat.name}\" dari daftar?") },
+            text = { Text("Hanya daftar chat ini yang dihapus. File media di HP tidak ikut terhapus.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    waChats.chats = waChats.chats.filter { it.id != chat.id }
+                    val snapshot = waChats.chats
+                    chatRemove = null
+                    scope.launch { withContext(Dispatchers.IO) { WaChatStore.save(context, snapshot) } }
+                }) { Text("Hapus") }
+            },
+            dismissButton = { TextButton(onClick = { chatRemove = null }) { Text("Batal") } },
         )
     }
 

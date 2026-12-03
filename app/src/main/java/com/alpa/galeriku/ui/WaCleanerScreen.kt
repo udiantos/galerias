@@ -95,7 +95,7 @@ private val WaPalette = listOf(
     Color(0xFF8A94A6), // abu kebiruan
 )
 
-private fun fmtCount(n: Int): String = NumberFormat.getIntegerInstance().format(n)
+internal fun fmtCount(n: Int): String = NumberFormat.getIntegerInstance().format(n)
 
 private fun toL(n: Int): Long = n.toLong()
 
@@ -179,8 +179,10 @@ fun WaCleanerScreen(
 fun WaAdvancedScreen(
     ext: WaExtState,
     allFiles: Boolean,
+    chatCount: Int,
     onBack: () -> Unit,
     onOpen: (WaRef) -> Unit,
+    onChats: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -247,8 +249,42 @@ fun WaAdvancedScreen(
                         "Menghapus dari sini menghapus file aslinya dan tidak bisa dipulihkan. " +
                         "Di chat WhatsApp, media itu akan tampil sebagai tidak tersedia lagi.",
                     onOpen = onOpen,
+                    header = { ChatsLink(chatCount, onChats) },
                 )
             }
+        }
+    }
+}
+
+/** Tautan ke halaman media per chat. */
+@Composable
+private fun ChatsLink(chatCount: Int, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(16.dp), color = scheme.surfaceVariant.copy(alpha = 0.5f)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Media per chat", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (chatCount == 0) {
+                        "Impor ekspor chat untuk tahu media mana milik chat siapa."
+                    } else {
+                        "$chatCount chat diimpor"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -292,7 +328,7 @@ private fun AdvancedLink(onClick: () -> Unit) {
 
 /** Halaman tingkat lanjut butuh izin "Akses semua file" karena folder Android/media milik aplikasi lain. */
 @Composable
-private fun AllFilesCard() {
+internal fun AllFilesCard() {
     val ctx = LocalContext.current
     Surface(
         modifier = Modifier.padding(16.dp),
@@ -335,6 +371,7 @@ private fun CatList(
     /** (selesai, total) selama ukuran masih dihitung; null kalau sudah selesai. */
     progress: Pair<Int, Int>? = null,
     footer: (@Composable () -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -399,6 +436,9 @@ private fun CatList(
                     }
                 }
             }
+        }
+        if (header != null) {
+            item { header() }
         }
         itemsIndexed(rows, key = { _, c -> c.key }) { i, cat ->
             CategoryCard(cat, WaPalette[i % WaPalette.size], onOpen)

@@ -95,6 +95,9 @@ private suspend fun <T, R> parallelMap(items: List<T>, transform: (T) -> R): Lis
 
 // ------------------------------------------------------------------ Pohon folder + cache
 
+/** Satu file di dalam pohon: indeks [i] di [node]. */
+private class Entry(val node: DirNode, val i: Int)
+
 /** Isi satu folder: nama file beserta ukuran dan waktunya (ukuran -1 = belum dibaca). */
 private class DirNode(val rel: String) {
     /** Waktu ubah folder saat terakhir dibaca; dipakai untuk tahu apakah isinya berubah. */
@@ -220,16 +223,11 @@ private class WaTree(val rootFile: File) {
     }
 
     /** Membaca atribut file yang belum diketahui (paralel). */
-    suspend fun statPending(list: List<DirNode>) {
-        class Pending(val node: DirNode, val i: Int)
-
-        val pending = ArrayList<Pending>()
-        for (node in list) {
-            for (i in node.names.indices) if (node.sizes[i] < 0) pending.add(Pending(node, i))
-        }
+    suspend fun statEntries(entries: List<Entry>) {
+        val pending = entries.filter { it.node.sizes[it.i] < 0 }
         if (pending.isEmpty()) return
-        val results = parallelMap(pending) { p ->
-            statOf(File(fileOf(p.node.rel), p.node.names[p.i]).path)
+        val results = parallelMap(pending) { e ->
+            statOf(File(fileOf(e.node.rel), e.node.names[e.i]).path)
         }
         for (k in pending.indices) {
             val p = pending[k]
@@ -237,6 +235,12 @@ private class WaTree(val rootFile: File) {
             p.node.sizes[p.i] = s?.size ?: 0L
             p.node.times[p.i] = s?.mtimeMs ?: 0L
         }
+    }
+
+    suspend fun statPending(list: List<DirNode>) {
+        val entries = ArrayList<Entry>()
+        for (node in list) for (i in node.names.indices) if (node.sizes[i] < 0) entries.add(Entry(node, i))
+        statEntries(entries)
     }
 
     private fun sizeOf(list: List<DirNode>): Long {
@@ -457,40 +461,117 @@ object WaFiles {
             tree.nodesFor(catDir, sub)
         }
         tree.statPending(nodes)
+        val entries = nodes.flatMap { node -> node.names.indices.map { Entry(node, it) } }
+        return withContext(Dispatchers.IO) { buildItems(ctx, tree, entries) }
+    }
 
-        return withContext(Dispatchers.IO) {
-            val storage = storageRoot().absolutePath
-            val baseRel = tree.rootFile.path.removePrefix(storage).trim('/')
-            val authority = "${ctx.packageName}.files"
-            val out = ArrayList<MediaItem>(nodes.sumOf { it.names.size })
-            for (node in nodes) {
-                val dirRel = tree.join(baseRel, node.rel)
-                val folder = dirRel.substringAfterLast('/')
-                for (i in node.names.indices) {
-                    val name = node.names[i]
-                    val rel = "$dirRel/$name"
-                    val time = node.times[i]
-                    out.add(
-                        MediaItem(
-                            id = idFor(rel),
-                            uri = uriFor(authority, rel),
-                            name = name,
-                            isVideo = FileKinds.isVideo(name),
-                            takenMs = time,
-                            size = node.sizes[i].coerceAtLeast(0L),
-                            width = 0,
-                            height = 0,
-                            durationMs = 0L,
-                            folder = folder,
-                            relativePath = "$dirRel/",
-                            addedMs = 0L,
-                            modifiedMs = time,
-                        )
-                    )
-                }
-            }
-            out
+    private fun buildItems(ctx: Context, tree: WaTree, entries: List<Entry>): List<MediaItem> {
+        val storage = storageRoot().absolutePath
+        val baseRel = tree.rootFile.path.removePrefix(storage).trim('/')
+        val authority = "${ctx.packageName}.files"
+        val out = ArrayList<MediaItem>(entries.size)
+        for (e in entries) {
+            val node = e.node
+            val name = node.names[e.i]
+            val dirRel = tree.join(baseRel, node.rel)
+            val rel = "$dirRel/$name"
+            val time = node.times[e.i]
+            out.add(
+                MediaItem(
+                    id = idFor(rel),
+                    uri = uriFor(authority, rel),
+                    name = name,
+                    isVideo = FileKinds.isVideo(name),
+                    takenMs = time,
+                    size = node.sizes[e.i].coerceAtLeast(0L),
+                    width = 0,
+                    height = 0,
+                    durationMs = 0L,
+                    folder = dirRel.substringAfterLast('/'),
+                    relativePath = "$dirRel/",
+                    addedMs = 0L,
+                    modifiedMs = time,
+                )
+            )
         }
+        return out
+    }
+
+    // ---- Media per chat (dicocokkan dari nama file di ekspor chat)
+
+    private val chatCategories = setOf(
+        "Images", "Video", "Video Notes", "Voice Notes", "Audio", "Documents", "Animated Gifs", "Stickers",
+    )
+
+    /** Hanya jenis media yang memang bisa muncul di chat (bukan cache tautan, status, dll.). */
+    private fun isChatCategory(dir: String): Boolean =
+        dir.removePrefix("WhatsApp Business ").removePrefix("WhatsApp ").trim() in chatCategories
+
+    private fun chatEntries(tree: WaTree): List<Entry> {
+        val out = ArrayList<Entry>()
+        val root = tree.nodes[""] ?: return out
+        for (c in root.subs) {
+            if (!isChatCategory(c)) continue
+            val list = ArrayList<DirNode>()
+            tree.subtree(c, list)
+            for (node in list) for (i in node.names.indices) out.add(Entry(node, i))
+        }
+        return out
+    }
+
+    /**
+     * Total file dan ukuran per chat, serta yang belum terkait chat manapun ([index]: nama file -> id chat).
+     * Ukuran semua file media dibaca (sekali; berikutnya dari cache).
+     */
+    suspend fun chatTotals(
+        ctx: Context,
+        source: WaSource,
+        index: Map<String, Long>,
+    ): Pair<Map<Long, WaChatTotals>, WaChatTotals> {
+        val tree = treeFor(ctx, source) ?: return emptyMap<Long, WaChatTotals>() to WaChatTotals(0, 0L)
+        withContext(Dispatchers.IO) { tree.syncAll() }
+        val entries = chatEntries(tree)
+        try {
+            tree.statEntries(entries)
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { tree.save(cacheFile(ctx, source)) }
+        }
+
+        val counts = HashMap<Long, Int>()
+        val sizes = HashMap<Long, Long>()
+        var unknownCount = 0
+        var unknownSize = 0L
+        for (e in entries) {
+            val id = index[e.node.names[e.i]]
+            val size = e.node.sizes[e.i].coerceAtLeast(0L)
+            if (id == null) {
+                unknownCount++
+                unknownSize += size
+            } else {
+                counts[id] = (counts[id] ?: 0) + 1
+                sizes[id] = (sizes[id] ?: 0L) + size
+            }
+        }
+        val totals = HashMap<Long, WaChatTotals>()
+        for (id in counts.keys) totals[id] = WaChatTotals(counts[id] ?: 0, sizes[id] ?: 0L)
+        return totals to WaChatTotals(unknownCount, unknownSize)
+    }
+
+    /** File milik satu chat ([chatId]), atau yang belum terkait chat manapun kalau [chatId] null. */
+    suspend fun chatItems(
+        ctx: Context,
+        source: WaSource,
+        index: Map<String, Long>,
+        chatId: Long?,
+    ): List<MediaItem> {
+        val tree = treeFor(ctx, source) ?: return emptyList()
+        withContext(Dispatchers.IO) { tree.syncAll() }
+        val entries = chatEntries(tree).filter { e ->
+            val id = index[e.node.names[e.i]]
+            if (chatId == null) id == null else id == chatId
+        }
+        tree.statEntries(entries)
+        return withContext(Dispatchers.IO) { buildItems(ctx, tree, entries) }
     }
 
     // ---- Hapus
