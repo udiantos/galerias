@@ -1,5 +1,6 @@
 package com.alpa.galeriku.ui
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.alpa.galeriku.GalleryViewModel
-import com.alpa.galeriku.data.WaCleaner
 import com.alpa.galeriku.data.WaExtCategory
 import com.alpa.galeriku.data.WaFiles
 import com.alpa.galeriku.data.WaSource
@@ -57,7 +56,7 @@ import java.text.NumberFormat
 /** Yang dibuka dari pembersih: satu jenis media ([sub] = null berarti semua asal) atau satu kelompok. */
 class WaRef(val category: String, val sub: String?)
 
-/** Hasil pemindaian mode lengkap, disimpan di luar layar supaya tidak dipindai ulang tiap kembali. */
+/** Hasil pemindaian halaman tingkat lanjut, disimpan di luar layar supaya tidak hilang saat berpindah. */
 class WaExtState {
     /** null = belum pernah dipindai. */
     var categories by mutableStateOf<List<WaExtCategory>?>(null)
@@ -66,55 +65,35 @@ class WaExtState {
     var version by mutableIntStateOf(0)
     var measureDone by mutableIntStateOf(0)
     var measureTotal by mutableIntStateOf(0)
-
-    /** Ukuran yang sudah dihitung: "folder|asal" -> (jumlah file, ukuran). Dipakai ulang kalau jumlah file sama. */
-    val cache = HashMap<String, Pair<Int, Long>>()
-
-    /** Memindai ulang dari nol (ukuran dihitung lagi). */
-    fun rescanAll() {
-        cache.clear()
-        version++
-    }
 }
 
 /**
- * Ringkasan jumlah file muncul seketika, lalu ukuran dihitung satu kelompok demi satu kelompok
- * (yang kecil dulu) sambil mengisi kartu. Kelompok yang jumlah filenya tidak berubah memakai
- * ukuran lama, jadi setelah hapus hanya yang berubah yang dihitung ulang.
+ * Memperbarui [WaExtState]: hasil cache langsung tampil, lalu perubahan dibaca dan ukuran file
+ * baru dihitung bertahap.
  */
-suspend fun WaExtState.scan(source: WaSource) {
+suspend fun WaExtState.scan(ctx: Context, source: WaSource) {
     scanning = true
     try {
-        val outline = WaFiles.outline(source)
-        categories = outline.map { c ->
-            WaExtCategory(
-                c.dir, c.label, c.hidden,
-                c.groups.map { g ->
-                    val hit = cache["${c.dir}|${g.subKey}"]
-                    if (hit != null && hit.first == g.count) g.withSize(hit.second) else g
-                },
-            )
-        }
-        val todo = categories.orEmpty()
-            .flatMap { c -> c.groups.filter { it.size < 0 }.map { g -> c.dir to g } }
-            .sortedBy { it.second.count }
-        measureTotal = todo.size
-        measureDone = 0
-        for ((dir, g) in todo) {
-            val size = WaFiles.measure(source, dir, g.subKey)
-            cache["$dir|${g.subKey}"] = g.count to size
-            categories = categories.orEmpty().map { c ->
-                if (c.dir != dir) c else WaExtCategory(
-                    c.dir, c.label, c.hidden,
-                    c.groups.map { x -> if (x.subKey == g.subKey) x.withSize(size) else x },
-                )
-            }
-            measureDone++
+        WaFiles.refresh(ctx, source) { cats, done, total ->
+            categories = cats
+            measureDone = done
+            measureTotal = total
         }
     } finally {
         scanning = false
     }
 }
+
+/** Warna tiap jenis media: cukup beda satu sama lain dan tetap enak dilihat di tema gelap maupun terang. */
+private val WaPalette = listOf(
+    Color(0xFF5B8DEF), // biru
+    Color(0xFF2BB5A0), // teal
+    Color(0xFFF2A93B), // kuning kunyit
+    Color(0xFFE8618C), // merah muda
+    Color(0xFF8E6CEF), // ungu
+    Color(0xFF4CB963), // hijau
+    Color(0xFF8A94A6), // abu kebiruan
+)
 
 private fun fmtCount(n: Int): String = NumberFormat.getIntegerInstance().format(n)
 
@@ -131,20 +110,14 @@ private class CatRow(
     val groups: List<GroupRow>,
 )
 
-/**
- * Pembersih WhatsApp Business. Mode Cepat memakai data galeri (MediaStore, foto/video saja);
- * mode Lengkap membaca folder langsung dan mengabaikan .nomedia.
- */
+/** Pembersih WhatsApp Business: foto dan video yang dikenali galeri Android, per jenis dan asal. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaCleanerScreen(
     vm: GalleryViewModel,
-    ext: WaExtState,
-    extended: Boolean,
-    allFiles: Boolean,
-    onExtendedChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpen: (WaRef) -> Unit,
+    onAdvanced: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
 
@@ -165,88 +138,116 @@ fun WaCleanerScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali")
                 }
             },
+        )
+
+        val rows = vm.waBusiness.map { c ->
+            CatRow(
+                c.key, c.label, c.count, c.size, false,
+                c.groups.map { GroupRow(it.subKey, it.subLabel, it.count, it.size, false) },
+            )
+        }
+        when {
+            !vm.loaded -> Column {
+                Info("Memuat…")
+                AdvancedLink(onAdvanced)
+            }
+            rows.isEmpty() -> Column {
+                Info("Belum ada foto atau video WhatsApp Business yang ditemukan.")
+                AdvancedLink(onAdvanced)
+            }
+            else -> CatList(
+                rows = rows,
+                unit = "foto dan video",
+                footnote = "Halaman ini hanya menampilkan foto dan video yang dikenali galeri Android. " +
+                    "Stiker, dokumen, pesan suara, dan folder yang disembunyikan WhatsApp (.nomedia) " +
+                    "tidak ikut; untuk itu buka Tingkat lanjut di bawah.\n\n" +
+                    "Menghapus dari sini menghapus file aslinya. Di chat WhatsApp, media itu akan " +
+                    "tampil sebagai tidak tersedia lagi.",
+                onOpen = onOpen,
+                footer = { AdvancedLink(onAdvanced) },
+            )
+        }
+    }
+}
+
+/**
+ * Halaman tingkat lanjut: membaca folder langsung dan mengabaikan .nomedia, jadi stiker, dokumen,
+ * dan folder tersembunyi ikut terlihat.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WaAdvancedScreen(
+    ext: WaExtState,
+    allFiles: Boolean,
+    onBack: () -> Unit,
+    onOpen: (WaRef) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = {
+                Column {
+                    Text("Tingkat lanjut")
+                    Text(
+                        "WhatsApp Business · semua file",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali")
+                }
+            },
             actions = {
-                if (extended && allFiles) {
-                    IconButton(onClick = { ext.rescanAll() }) {
+                if (allFiles) {
+                    IconButton(onClick = { ext.version++ }) {
                         Icon(Icons.Filled.Refresh, "Pindai ulang")
                     }
                 }
             },
         )
 
-        Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = !extended,
-                onClick = { onExtendedChange(false) },
-                label = { Text("Cepat") },
-            )
-            FilterChip(
-                selected = extended,
-                onClick = { onExtendedChange(true) },
-                label = { Text("Lengkap") },
-            )
+        if (!allFiles) {
+            AllFilesCard()
+            return@Column
         }
 
-        if (!extended) {
-            val rows = vm.waBusiness.map { c ->
-                CatRow(
-                    c.key, c.label, c.count, c.size, false,
-                    c.groups.map { GroupRow(it.subKey, it.subLabel, it.count, it.size, false) },
-                )
+        val cats = ext.categories
+        when {
+            cats == null -> Column(Modifier.padding(16.dp)) {
+                Text("Membaca folder WhatsApp…", color = scheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            when {
-                !vm.loaded -> Info("Memuat…")
-                rows.isEmpty() -> Info("Belum ada foto atau video WhatsApp Business yang ditemukan.")
-                else -> CatList(
+            cats.isEmpty() -> Info("Folder Media WhatsApp Business tidak ditemukan atau kosong.")
+            else -> {
+                // Selama ukuran dihitung urutan mengikuti jumlah file (supaya tidak melompat-lompat);
+                // setelah selesai, urut dari yang terbesar.
+                val measuring = ext.scanning
+                val rows = cats
+                    .sortedByDescending { if (measuring) toL(it.count) else it.size }
+                    .map { c ->
+                        CatRow(
+                            c.dir, c.label, c.count, c.size, c.hidden,
+                            c.groups
+                                .sortedByDescending { if (measuring) toL(it.count) else it.size }
+                                .map { GroupRow(it.subKey, it.subLabel, it.count, it.size, it.hidden) },
+                        )
+                    }
+                CatList(
                     rows = rows,
-                    unit = "foto dan video",
-                    footnote = "Mode Cepat hanya menampilkan foto dan video yang dikenali galeri Android. " +
-                        "Stiker, dokumen, pesan suara, dan folder yang disembunyikan WhatsApp (.nomedia) " +
-                        "tidak ikut. Pakai mode Lengkap untuk semuanya.\n\n" +
-                        "Menghapus dari sini menghapus file aslinya. Di chat WhatsApp, media itu akan " +
-                        "tampil sebagai tidak tersedia lagi.",
+                    unit = "file",
+                    progress = if (measuring && ext.measureTotal > 0) ext.measureDone to ext.measureTotal else null,
+                    footnote = "Halaman ini membaca folder langsung, jadi stiker, dokumen, dan folder " +
+                        "ber-.nomedia ikut terhitung. Yang bertanda tersembunyi tidak muncul di galeri " +
+                        "biasa. Hasil pemindaian disimpan, jadi pembukaan berikutnya lebih cepat.\n\n" +
+                        "Menghapus dari sini menghapus file aslinya dan tidak bisa dipulihkan. " +
+                        "Di chat WhatsApp, media itu akan tampil sebagai tidak tersedia lagi.",
                     onOpen = onOpen,
                 )
-            }
-        } else if (!allFiles) {
-            AllFilesCard()
-        } else {
-            val cats = ext.categories
-            when {
-                cats == null -> Column(Modifier.padding(16.dp)) {
-                    Text("Memindai folder WhatsApp…", color = scheme.onSurfaceVariant)
-                    Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-                cats.isEmpty() -> Info("Folder Media WhatsApp Business tidak ditemukan atau kosong.")
-                else -> {
-                    // Selama ukuran dihitung urutan mengikuti jumlah file (supaya tidak melompat-lompat);
-                    // setelah selesai, urut dari yang terbesar.
-                    val measuring = ext.scanning
-                    val rows = cats
-                        .sortedByDescending { if (measuring) toL(it.count) else it.size }
-                        .map { c ->
-                            CatRow(
-                                c.dir, c.label, c.count, c.size, c.hidden,
-                                c.groups
-                                    .sortedByDescending { if (measuring) toL(it.count) else it.size }
-                                    .map { GroupRow(it.subKey, it.subLabel, it.count, it.size, it.hidden) },
-                            )
-                        }
-                    CatList(
-                        rows = rows,
-                        unit = "file",
-                        progress = if (measuring) ext.measureDone to ext.measureTotal else null,
-                        footnote = "Mode Lengkap membaca folder langsung, jadi stiker, dokumen, dan folder " +
-                            "ber-.nomedia ikut terhitung. Yang bertanda tersembunyi tidak muncul di galeri " +
-                            "biasa.\n\nMenghapus dari sini menghapus file aslinya dan tidak bisa dipulihkan. " +
-                            "Di chat WhatsApp, media itu akan tampil sebagai tidak tersedia lagi.",
-                        onOpen = onOpen,
-                    )
-                }
             }
         }
     }
@@ -261,7 +262,35 @@ private fun Info(text: String) {
     )
 }
 
-/** Mode Lengkap butuh izin "Akses semua file" karena folder Android/media milik aplikasi lain. */
+/** Tautan ke halaman tingkat lanjut, di bawah isi halaman utama. */
+@Composable
+private fun AdvancedLink(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Tingkat lanjut", style = MaterialTheme.typography.titleSmall, color = scheme.primary)
+            Text(
+                "Lihat semua file, termasuk stiker, dokumen, dan folder yang disembunyikan dari galeri.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = scheme.primary,
+        )
+    }
+}
+
+/** Halaman tingkat lanjut butuh izin "Akses semua file" karena folder Android/media milik aplikasi lain. */
 @Composable
 private fun AllFilesCard() {
     val ctx = LocalContext.current
@@ -274,9 +303,9 @@ private fun AllFilesCard() {
             Text("Butuh izin akses semua file", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Mode Lengkap membaca folder WhatsApp langsung dari penyimpanan supaya file ber-.nomedia " +
+                "Halaman ini membaca folder WhatsApp langsung dari penyimpanan supaya file ber-.nomedia " +
                     "ikut terlihat. Untuk itu Android meminta izin \"Akses semua file\". Izin hanya dipakai " +
-                    "di layar ini, dan tidak ada data yang dikirim ke internet.",
+                    "di halaman ini, dan tidak ada data yang dikirim ke internet.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -305,10 +334,10 @@ private fun CatList(
     onOpen: (WaRef) -> Unit,
     /** (selesai, total) selama ukuran masih dihitung; null kalau sudah selesai. */
     progress: Pair<Int, Int>? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val palette = listOf(scheme.primary, scheme.tertiary, scheme.secondary, scheme.error, scheme.outline)
     val sizeKnown = rows.all { it.size >= 0 }
     val totalSize = if (sizeKnown) rows.sumOf { it.size } else -1L
     val totalCount = rows.sumOf { it.count }
@@ -335,21 +364,23 @@ private fun CatList(
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     if (sizeKnown) {
-                        // Porsi ukuran tiap jenis media.
+                        // Porsi ukuran tiap jenis media, dengan celah tipis antar segmen.
+                        val minShare = totalSize * 0.02f
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .height(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             rows.forEachIndexed { i, c ->
                                 Box(
                                     Modifier
-                                        .weight(c.size.coerceAtLeast(1L).toFloat())
+                                        .weight(maxOf(c.size.toFloat(), minShare, 1f))
                                         .fillMaxHeight()
-                                        .background(palette[i % palette.size])
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(WaPalette[i % WaPalette.size])
                                 )
                             }
                         }
@@ -370,7 +401,7 @@ private fun CatList(
             }
         }
         itemsIndexed(rows, key = { _, c -> c.key }) { i, cat ->
-            CategoryCard(cat, palette[i % palette.size], onOpen)
+            CategoryCard(cat, WaPalette[i % WaPalette.size], onOpen)
         }
         item {
             Text(
@@ -379,6 +410,9 @@ private fun CatList(
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
+        }
+        if (footer != null) {
+            item { footer() }
         }
     }
 }
@@ -396,7 +430,7 @@ private fun CategoryCard(cat: CatRow, dot: Color, onOpen: (WaRef) -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+                Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(cat.label, style = MaterialTheme.typography.titleMedium)
@@ -423,7 +457,7 @@ private fun CategoryCard(cat: CatRow, dot: Color, onOpen: (WaRef) -> Unit) {
                         Modifier
                             .fillMaxWidth()
                             .clickable { onOpen(WaRef(cat.key, g.key)) }
-                            .padding(start = 38.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                            .padding(start = 40.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(

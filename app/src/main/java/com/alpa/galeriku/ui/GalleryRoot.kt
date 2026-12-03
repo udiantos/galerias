@@ -214,7 +214,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
     LaunchedEffect(tab, waExtended, allFiles, waExt.version) {
         if (tab == Page.WA_CLEANER && waExtended && allFiles) {
             try {
-                waExt.scan(WaCleaner.BUSINESS)
+                waExt.scan(context, WaCleaner.BUSINESS)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (waExt.categories == null) waExt.categories = emptyList()
@@ -386,12 +386,16 @@ private fun GalleryMain(vm: GalleryViewModel) {
     BackHandler(enabled = openAlbum == null && tab == Page.WA_CLEANER && waOpen != null) {
         waOpen = null
     }
+    // Halaman tingkat lanjut: kembali ke halaman utama pembersih.
+    BackHandler(enabled = openAlbum == null && tab == Page.WA_CLEANER && waOpen == null && waExtended) {
+        waExtended = false
+    }
     // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Foto/Video/Album kembali ke Semua.
     BackHandler(
         enabled = openAlbum == null &&
             (
                 tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS ||
-                    (tab == Page.WA_CLEANER && waOpen == null)
+                    (tab == Page.WA_CLEANER && waOpen == null && !waExtended)
                 ),
     ) { tab = mainTab }
     BackHandler(
@@ -409,7 +413,10 @@ private fun GalleryMain(vm: GalleryViewModel) {
             tab = page
         },
         onOpen = { page ->
-            if (page == Page.WA_CLEANER) waOpen = null
+            if (page == Page.WA_CLEANER) {
+                waOpen = null
+                waExtended = false
+            }
             tab = page
         },
     )
@@ -530,15 +537,21 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     tab == Page.WA_CLEANER -> {
                         val ref = waOpen
                         if (ref == null) {
-                            WaCleanerScreen(
-                                vm = vm,
-                                ext = waExt,
-                                extended = waExtended,
-                                allFiles = allFiles,
-                                onExtendedChange = { waExtended = it },
-                                onBack = { tab = mainTab },
-                                onOpen = { waOpen = it },
-                            )
+                            if (waExtended) {
+                                WaAdvancedScreen(
+                                    ext = waExt,
+                                    allFiles = allFiles,
+                                    onBack = { waExtended = false },
+                                    onOpen = { waOpen = it },
+                                )
+                            } else {
+                                WaCleanerScreen(
+                                    vm = vm,
+                                    onBack = { tab = mainTab },
+                                    onOpen = { waOpen = it },
+                                    onAdvanced = { waExtended = true },
+                                )
+                            }
                         } else if (waExtended) {
                             val loaded by produceState<List<MediaItem>?>(null, ref, waExt.version) {
                                 value = try {
@@ -676,7 +689,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     extDeleteTarget = null
                     scope.launch {
                         busy = "Menghapus ${targets.size} file…"
-                        val r = WaFiles.delete(context, targets) {
+                        val r = WaFiles.delete(context, WaCleaner.BUSINESS, targets) {
                             // Galeri dimuat ulang setelah pemindaian ulang selesai.
                             Handler(Looper.getMainLooper()).post { vm.refresh() }
                         }

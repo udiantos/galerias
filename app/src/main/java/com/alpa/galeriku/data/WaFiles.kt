@@ -7,6 +7,7 @@ import android.os.Environment
 import android.system.Os
 import android.system.OsConstants
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -14,8 +15,17 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 /** Jenis file dari ekstensinya (untuk file yang dibaca langsung, bukan dari MediaStore). */
 object FileKinds {
@@ -39,9 +49,7 @@ class WaExtGroup(
     val size: Long,
     /** Ada file .nomedia sehingga galeri Android tidak menampilkannya. */
     val hidden: Boolean,
-) {
-    fun withSize(s: Long) = WaExtGroup(subKey, subLabel, count, s, hidden)
-}
+)
 
 class WaExtCategory(val dir: String, val label: String, val hidden: Boolean, val groups: List<WaExtGroup>) {
     val count: Int = groups.sumOf { it.count }
@@ -51,22 +59,300 @@ class WaExtCategory(val dir: String, val label: String, val hidden: Boolean, val
 
 class WaDeleteResult(val ok: Int, val failed: Int, val freed: Long)
 
+// ------------------------------------------------------------------ Dasar
+
+private const val NOMEDIA = ".nomedia"
+
+/** Banyak file per tugas paralel, dan jumlah tugas yang berjalan bersamaan. */
+private const val CHUNK = 300
+private const val PARALLEL = 8
+
+private class Stat(val size: Long, val mtimeMs: Long, val isDir: Boolean)
+
+/** Satu panggilan lstat. Membaca atribut di Android/media itu lambat (lewat FUSE), jadi hemat-hemat. */
+private fun statOf(path: String): Stat? = try {
+    val s = Os.lstat(path)
+    Stat(s.st_size, s.st_mtime * 1000L, OsConstants.S_ISDIR(s.st_mode))
+} catch (e: Exception) {
+    null
+}
+
+/** Menjalankan [transform] untuk semua item, dibagi ke beberapa jalur paralel. */
+private suspend fun <T, R> parallelMap(items: List<T>, transform: (T) -> R): List<R> {
+    if (items.size <= CHUNK) return withContext(Dispatchers.IO) { items.map(transform) }
+    val gate = Semaphore(PARALLEL)
+    return coroutineScope {
+        items.chunked(CHUNK)
+            .map { part ->
+                async(Dispatchers.IO) {
+                    gate.withPermit { part.map { ensureActive(); transform(it) } }
+                }
+            }
+            .awaitAll()
+            .flatten()
+    }
+}
+
+// ------------------------------------------------------------------ Pohon folder + cache
+
+/** Isi satu folder: nama file beserta ukuran dan waktunya (ukuran -1 = belum dibaca). */
+private class DirNode(val rel: String) {
+    /** Waktu ubah folder saat terakhir dibaca; dipakai untuk tahu apakah isinya berubah. */
+    @Volatile var mtime: Long = -1L
+    var hasNomedia = false
+    var subs: Array<String> = emptyArray()
+    var names: Array<String> = emptyArray()
+    var sizes: LongArray = LongArray(0)
+    var times: LongArray = LongArray(0)
+}
+
+/**
+ * Peta folder Media WhatsApp. Disimpan di memori dan di penyimpanan aplikasi. Saat dibuka lagi,
+ * folder yang waktu ubahnya sama dipakai apa adanya (tanpa membaca isinya), dan untuk folder yang
+ * berubah hanya file baru yang dibaca atributnya. File WhatsApp tidak berubah isinya setelah
+ * diterima, jadi ukuran dan tanggal lama aman dipakai ulang.
+ */
+private class WaTree(val rootFile: File) {
+    val nodes = ConcurrentHashMap<String, DirNode>()
+
+    fun join(rel: String, name: String): String = if (rel.isEmpty()) name else "$rel/$name"
+    fun fileOf(rel: String): File = if (rel.isEmpty()) rootFile else File(rootFile, rel)
+
+    /** Membaca ulang satu folder kalau berubah. Null kalau folder tidak ada. */
+    fun syncOne(rel: String): DirNode? {
+        val dir = fileOf(rel)
+        val st = statOf(dir.path)
+        if (st == null || !st.isDir) {
+            nodes.remove(rel)
+            return null
+        }
+        val old = nodes[rel]
+        if (old != null && old.mtime == st.mtimeMs) return old
+        val listed = dir.list() ?: return old
+
+        val oldIndex = HashMap<String, Int>()
+        old?.names?.forEachIndexed { i, n -> oldIndex[n] = i }
+        val oldSubs = HashSet<String>()
+        old?.subs?.forEach { oldSubs.add(it) }
+
+        val fn = ArrayList<String>(listed.size)
+        val fs = LongArray(listed.size)
+        val ft = LongArray(listed.size)
+        val subs = ArrayList<String>()
+        var nomedia = false
+
+        fun addFile(name: String, size: Long, time: Long) {
+            fs[fn.size] = size
+            ft[fn.size] = time
+            fn.add(name)
+        }
+
+        fun addKnownOrNew(name: String) {
+            val oi = oldIndex[name]
+            if (oi != null && old != null) addFile(name, old.sizes[oi], old.times[oi]) else addFile(name, -1L, 0L)
+        }
+
+        val candidates = ArrayList<String>()
+        for (name in listed) {
+            if (name == NOMEDIA) {
+                nomedia = true
+            } else if (name.lastIndexOf('.') > 0) {
+                addKnownOrNew(name)
+            } else {
+                candidates.add(name)
+            }
+        }
+        // Nama tanpa ekstensi: folder atau file? Kalau jumlahnya banyak, anggap file (hemat baca).
+        val assumeFiles = candidates.size > 64
+        for (name in candidates) {
+            when {
+                name in oldSubs -> subs.add(name)
+                oldIndex.containsKey(name) || assumeFiles -> addKnownOrNew(name)
+                else -> {
+                    val s = statOf(File(dir, name).path)
+                    if (s != null && s.isDir) subs.add(name) else if (s != null) addFile(name, s.size, s.mtimeMs)
+                }
+            }
+        }
+
+        val node = DirNode(rel)
+        node.mtime = st.mtimeMs
+        node.hasNomedia = nomedia
+        node.subs = subs.toTypedArray()
+        node.names = fn.toTypedArray()
+        node.sizes = fs.copyOf(fn.size)
+        node.times = ft.copyOf(fn.size)
+        nodes[rel] = node
+        return node
+    }
+
+    fun syncTree(rel: String) {
+        val node = syncOne(rel) ?: return
+        for (s in node.subs) syncTree(join(rel, s))
+    }
+
+    /** Menyinkronkan seluruh pohon; jenis media (folder tingkat pertama) dibaca paralel. */
+    suspend fun syncAll() {
+        val rootNode = syncOne("") ?: return
+        val gate = Semaphore(6)
+        coroutineScope {
+            rootNode.subs
+                .map { c -> async(Dispatchers.IO) { gate.withPermit { syncTree(c) } } }
+                .awaitAll()
+        }
+    }
+
+    fun subtree(rel: String, out: MutableList<DirNode>) {
+        val n = nodes[rel] ?: return
+        out.add(n)
+        for (s in n.subs) subtree(join(rel, s), out)
+    }
+
+    /** [sub] null = semua di folder jenis, "" = langsung di folder jenis, selain itu satu subfolder. */
+    fun nodesFor(catRel: String, sub: String?): List<DirNode> {
+        val out = ArrayList<DirNode>()
+        when {
+            sub == null -> subtree(catRel, out)
+            sub.isEmpty() -> nodes[catRel]?.let { out.add(it) }
+            else -> subtree(join(catRel, sub), out)
+        }
+        return out
+    }
+
+    /** Membaca atribut file yang belum diketahui (paralel). */
+    suspend fun statPending(list: List<DirNode>) {
+        class Pending(val node: DirNode, val i: Int)
+
+        val pending = ArrayList<Pending>()
+        for (node in list) {
+            for (i in node.names.indices) if (node.sizes[i] < 0) pending.add(Pending(node, i))
+        }
+        if (pending.isEmpty()) return
+        val results = parallelMap(pending) { p ->
+            statOf(File(fileOf(p.node.rel), p.node.names[p.i]).path)
+        }
+        for (k in pending.indices) {
+            val p = pending[k]
+            val s = results[k]
+            p.node.sizes[p.i] = s?.size ?: 0L
+            p.node.times[p.i] = s?.mtimeMs ?: 0L
+        }
+    }
+
+    private fun sizeOf(list: List<DirNode>): Long {
+        var total = 0L
+        for (n in list) for (s in n.sizes) {
+            if (s < 0) return -1L
+            total += s
+        }
+        return total
+    }
+
+    /** Ringkasan per jenis dan asal dari isi pohon sekarang. */
+    fun snapshot(): List<WaExtCategory> {
+        val root = nodes[""] ?: return emptyList()
+        val cats = ArrayList<WaExtCategory>()
+        for (c in root.subs) {
+            val cn = nodes[c] ?: continue
+            val groups = ArrayList<WaExtGroup>()
+            if (cn.names.isNotEmpty()) {
+                groups.add(
+                    WaExtGroup("", WaCleaner.subLabel(""), cn.names.size, sizeOf(listOf(cn)), cn.hasNomedia)
+                )
+            }
+            for (s in cn.subs) {
+                val list = ArrayList<DirNode>()
+                subtree(join(c, s), list)
+                val count = list.sumOf { it.names.size }
+                if (count > 0) {
+                    val hidden = cn.hasNomedia || (nodes[join(c, s)]?.hasNomedia == true)
+                    groups.add(WaExtGroup(s, WaCleaner.subLabel(s), count, sizeOf(list), hidden))
+                }
+            }
+            if (groups.isEmpty()) continue
+            cats.add(WaExtCategory(c, WaCleaner.categoryLabel(c), cn.hasNomedia, groups))
+        }
+        return cats
+    }
+
+    // ---- Cache di penyimpanan aplikasi
+
+    fun save(file: File) {
+        try {
+            val reach = ArrayList<DirNode>()
+            subtree("", reach)
+            val tmp = File(file.path + ".tmp")
+            DataOutputStream(BufferedOutputStream(GZIPOutputStream(FileOutputStream(tmp)))).use { out ->
+                out.writeInt(MAGIC)
+                out.writeInt(VERSION)
+                out.writeUTF(rootFile.path)
+                out.writeInt(reach.size)
+                for (n in reach) {
+                    out.writeUTF(n.rel)
+                    out.writeLong(n.mtime)
+                    out.writeBoolean(n.hasNomedia)
+                    out.writeInt(n.subs.size)
+                    for (s in n.subs) out.writeUTF(s)
+                    out.writeInt(n.names.size)
+                    for (i in n.names.indices) {
+                        out.writeUTF(n.names[i])
+                        out.writeLong(n.sizes[i])
+                        out.writeLong(n.times[i])
+                    }
+                }
+            }
+            tmp.renameTo(file)
+        } catch (e: Exception) {
+            // Cache gagal disimpan: tidak apa-apa, nanti dibaca ulang.
+        }
+    }
+
+    fun load(file: File) {
+        if (!file.exists()) return
+        try {
+            DataInputStream(BufferedInputStream(GZIPInputStream(FileInputStream(file)))).use { inp ->
+                if (inp.readInt() != MAGIC || inp.readInt() != VERSION || inp.readUTF() != rootFile.path) return
+                val count = inp.readInt()
+                repeat(count) {
+                    val node = DirNode(inp.readUTF())
+                    node.mtime = inp.readLong()
+                    node.hasNomedia = inp.readBoolean()
+                    node.subs = Array(inp.readInt()) { inp.readUTF() }
+                    val n = inp.readInt()
+                    val names = Array(n) { "" }
+                    val sizes = LongArray(n)
+                    val times = LongArray(n)
+                    for (i in 0 until n) {
+                        names[i] = inp.readUTF()
+                        sizes[i] = inp.readLong()
+                        times[i] = inp.readLong()
+                    }
+                    node.names = names
+                    node.sizes = sizes
+                    node.times = times
+                    nodes[node.rel] = node
+                }
+            }
+        } catch (e: Exception) {
+            nodes.clear()
+        }
+    }
+
+    private companion object {
+        const val MAGIC = 0x57414331 // "WAC1"
+        const val VERSION = 1
+    }
+}
+
+// ------------------------------------------------------------------ Antarmuka
+
 /**
  * Mode lengkap pembersih WhatsApp: membaca folder langsung lewat sistem file sehingga file di folder
  * ber-.nomedia (stiker, status, dokumen, dll.) ikut terlihat. Butuh izin "Akses semua file".
- *
- * Membaca atribut file di Android/media itu lambat (tiap file lewat lapisan FUSE). Karena itu:
- *  - ringkasan awal hanya membaca nama file (cepat) untuk menghitung jumlah;
- *  - ukuran dihitung terpisah, per kelompok, dengan beberapa jalur paralel;
- *  - satu panggilan `lstat` per file (bukan beberapa).
  */
 object WaFiles {
 
-    private const val NOMEDIA = ".nomedia"
-
-    /** Banyak file per tugas paralel, dan jumlah tugas yang berjalan bersamaan. */
-    private const val CHUNK = 300
-    private const val PARALLEL = 8
+    private val trees = HashMap<String, WaTree>()
 
     fun hasAccess(): Boolean = Environment.isExternalStorageManager()
 
@@ -78,125 +364,64 @@ object WaFiles {
             .map { File(storageRoot(), it) }
             .firstOrNull { it.isDirectory }
 
-    // ---------------------------------------------------------------- Dasar
+    private fun cacheKey(source: WaSource): String = source.label.filter { it.isLetterOrDigit() }.lowercase()
 
-    private class Stat(val size: Long, val mtimeMs: Long, val isDir: Boolean)
+    private fun cacheFile(ctx: Context, source: WaSource): File =
+        File(ctx.filesDir, "wa_${cacheKey(source)}.bin")
 
-    private fun statOf(path: String): Stat? = try {
-        val s = Os.lstat(path)
-        Stat(s.st_size, s.st_mtime * 1000L, OsConstants.S_ISDIR(s.st_mode))
-    } catch (e: Exception) {
-        null
-    }
-
-    private fun isDirectory(path: String): Boolean = statOf(path)?.isDir == true
-
-    /** Menjalankan [transform] untuk semua item, dibagi ke beberapa jalur paralel. */
-    private suspend fun <T, R> parallelMap(items: List<T>, transform: (T) -> R): List<R> {
-        if (items.size <= CHUNK) return withContext(Dispatchers.IO) { items.map(transform) }
-        val gate = Semaphore(PARALLEL)
-        return coroutineScope {
-            items.chunked(CHUNK)
-                .map { part ->
-                    async(Dispatchers.IO) {
-                        gate.withPermit { part.map { ensureActive(); transform(it) } }
-                    }
-                }
-                .awaitAll()
-                .flatten()
+    private suspend fun treeFor(ctx: Context, source: WaSource): WaTree? = withContext(Dispatchers.IO) {
+        val root = mediaRoot(source) ?: return@withContext null
+        synchronized(trees) {
+            val key = cacheKey(source)
+            val existing = trees[key]
+            if (existing != null && existing.rootFile.path == root.path) {
+                existing
+            } else {
+                val t = WaTree(root)
+                t.load(cacheFile(ctx, source))
+                trees[key] = t
+                t
+            }
         }
     }
 
     /**
-     * Menelusuri [dir] hanya dengan membaca nama (tanpa stat per file). Nama ber-ekstensi dianggap
-     * file. Nama tanpa ekstensi dicek: folder atau bukan, kecuali jumlahnya banyak (dianggap file).
+     * Memperbarui ringkasan. Hasil cache langsung ditampilkan, lalu folder yang berubah dibaca ulang
+     * dan ukuran file baru dihitung satu kelompok demi satu kelompok (yang kecil dulu).
+     * [onUpdate] menerima ringkasan terbaru, jumlah kelompok selesai, dan totalnya.
      */
-    private fun walk(dir: File, recurse: Boolean, onFile: (File) -> Unit) {
-        val names = dir.list() ?: return
-        val candidates = ArrayList<String>()
-        for (n in names) {
-            if (n == NOMEDIA) continue
-            if (n.lastIndexOf('.') > 0) onFile(File(dir, n)) else candidates.add(n)
+    suspend fun refresh(
+        ctx: Context,
+        source: WaSource,
+        onUpdate: (List<WaExtCategory>, Int, Int) -> Unit,
+    ) {
+        val tree = treeFor(ctx, source) ?: run {
+            onUpdate(emptyList(), 0, 0)
+            return
         }
-        val assumeFiles = candidates.size > 64
-        for (n in candidates) {
-            val f = File(dir, n)
-            when {
-                assumeFiles -> onFile(f)
-                isDirectory(f.path) -> if (recurse) walk(f, true, onFile)
-                else -> onFile(f)
+        val cached = tree.snapshot()
+        if (cached.isNotEmpty()) onUpdate(cached, 0, 0)
+
+        withContext(Dispatchers.IO) { tree.syncAll() }
+
+        var snap = tree.snapshot()
+        val todo = snap
+            .flatMap { c -> c.groups.filter { it.size < 0 }.map { g -> c.dir to g } }
+            .sortedBy { it.second.count }
+        onUpdate(snap, 0, todo.size)
+        try {
+            todo.forEachIndexed { i, (dir, g) ->
+                tree.statPending(tree.nodesFor(dir, g.subKey))
+                snap = tree.snapshot()
+                onUpdate(snap, i + 1, todo.size)
             }
+        } finally {
+            // Simpan juga kalau dibatalkan di tengah jalan, supaya kerja yang sudah selesai terpakai.
+            withContext(NonCancellable + Dispatchers.IO) { tree.save(cacheFile(ctx, source)) }
         }
     }
 
-    private fun collect(source: WaSource, catDir: String, sub: String?): List<File> {
-        val root = mediaRoot(source) ?: return emptyList()
-        val base = File(root, catDir)
-        val out = ArrayList<File>()
-        when {
-            sub == null -> walk(base, true) { out.add(it) }
-            sub.isEmpty() -> walk(base, false) { out.add(it) }
-            else -> walk(File(base, sub), true) { out.add(it) }
-        }
-        return out
-    }
-
-    // ---------------------------------------------------------------- Ringkasan
-
-    /** Ringkasan cepat: jenis, asal, dan jumlah file (tanpa ukuran, [WaExtGroup.size] = -1). */
-    suspend fun outline(source: WaSource): List<WaExtCategory> = withContext(Dispatchers.IO) {
-        val root = mediaRoot(source) ?: return@withContext emptyList()
-        val out = ArrayList<WaExtCategory>()
-        for (name in root.list().orEmpty()) {
-            ensureActive()
-            val dir = File(root, name)
-            if (!isDirectory(dir.path)) continue
-            val names = dir.list() ?: continue
-            val catHidden = NOMEDIA in names
-
-            var direct = 0
-            val candidates = ArrayList<String>()
-            for (n in names) {
-                if (n == NOMEDIA) continue
-                if (n.lastIndexOf('.') > 0) direct++ else candidates.add(n)
-            }
-            val subdirs = ArrayList<String>()
-            if (candidates.size > 64) {
-                direct += candidates.size
-            } else {
-                for (n in candidates) {
-                    if (isDirectory(File(dir, n).path)) subdirs.add(n) else direct++
-                }
-            }
-
-            val groups = ArrayList<WaExtGroup>()
-            for (s in subdirs) {
-                ensureActive()
-                val sub = File(dir, s)
-                var count = 0
-                walk(sub, true) { count++ }
-                if (count > 0) {
-                    val hidden = catHidden || statOf(File(sub, NOMEDIA).path) != null
-                    groups.add(WaExtGroup(s, WaCleaner.subLabel(s), count, -1L, hidden))
-                }
-            }
-            if (direct > 0) {
-                groups.add(WaExtGroup("", WaCleaner.subLabel(""), direct, -1L, catHidden))
-            }
-            if (groups.isEmpty()) continue
-            out.add(WaExtCategory(name, WaCleaner.categoryLabel(name), catHidden, groups))
-        }
-        out
-    }
-
-    /** Total ukuran satu kelompok ([sub] = "" untuk yang langsung di folder jenis). */
-    suspend fun measure(source: WaSource, catDir: String, sub: String): Long {
-        val files = withContext(Dispatchers.IO) { collect(source, catDir, sub) }
-        val sizes = parallelMap(files) { statOf(it.path)?.size ?: 0L }
-        return sizes.sum()
-    }
-
-    // ---------------------------------------------------------------- Daftar file
+    // ---- Daftar file
 
     /** URI FileProvider (sesuai res/xml/file_paths.xml) tanpa memanggil getCanonicalPath yang lambat. */
     private fun uriFor(authority: String, relPath: String): Uri =
@@ -221,40 +446,65 @@ object WaFiles {
      * "" = hanya yang langsung di folder jenis (diterima), selain itu = satu subfolder.
      */
     suspend fun list(ctx: Context, source: WaSource, catDir: String, sub: String?): List<MediaItem> {
-        val files = withContext(Dispatchers.IO) { collect(source, catDir, sub) }
-        val storage = storageRoot().absolutePath
-        val authority = "${ctx.packageName}.files"
-
-        val items = parallelMap(files) { f ->
-            val st = statOf(f.path) ?: return@parallelMap null
-            val rel = f.path.removePrefix(storage).trimStart('/')
-            val dirRel = rel.substringBeforeLast('/', "")
-            MediaItem(
-                id = idFor(f.path),
-                uri = uriFor(authority, rel),
-                name = f.name,
-                isVideo = FileKinds.isVideo(f.name),
-                takenMs = st.mtimeMs,
-                size = st.size,
-                width = 0,
-                height = 0,
-                durationMs = 0L,
-                folder = dirRel.substringAfterLast('/'),
-                relativePath = if (dirRel.isEmpty()) "" else "$dirRel/",
-                addedMs = 0L,
-                modifiedMs = st.mtimeMs,
-            )
+        val tree = treeFor(ctx, source) ?: return emptyList()
+        val nodes = withContext(Dispatchers.IO) {
+            // Murah kalau folder tidak berubah (hanya membaca waktu ubah folder).
+            when {
+                sub == null -> tree.syncTree(catDir)
+                sub.isEmpty() -> tree.syncOne(catDir)
+                else -> tree.syncTree(tree.join(catDir, sub))
+            }
+            tree.nodesFor(catDir, sub)
         }
-        return items.filterNotNull()
+        tree.statPending(nodes)
+
+        return withContext(Dispatchers.IO) {
+            val storage = storageRoot().absolutePath
+            val baseRel = tree.rootFile.path.removePrefix(storage).trim('/')
+            val authority = "${ctx.packageName}.files"
+            val out = ArrayList<MediaItem>(nodes.sumOf { it.names.size })
+            for (node in nodes) {
+                val dirRel = tree.join(baseRel, node.rel)
+                val folder = dirRel.substringAfterLast('/')
+                for (i in node.names.indices) {
+                    val name = node.names[i]
+                    val rel = "$dirRel/$name"
+                    val time = node.times[i]
+                    out.add(
+                        MediaItem(
+                            id = idFor(rel),
+                            uri = uriFor(authority, rel),
+                            name = name,
+                            isVideo = FileKinds.isVideo(name),
+                            takenMs = time,
+                            size = node.sizes[i].coerceAtLeast(0L),
+                            width = 0,
+                            height = 0,
+                            durationMs = 0L,
+                            folder = folder,
+                            relativePath = "$dirRel/",
+                            addedMs = 0L,
+                            modifiedMs = time,
+                        )
+                    )
+                }
+            }
+            out
+        }
     }
 
-    // ---------------------------------------------------------------- Hapus
+    // ---- Hapus
 
     /**
      * Menghapus file secara permanen (paralel). Foto/video yang terhapus juga dipindai ulang supaya
      * hilang dari galeri; [onScanned] dipanggil setelah itu selesai (di thread bebas).
      */
-    suspend fun delete(ctx: Context, items: List<MediaItem>, onScanned: () -> Unit): WaDeleteResult {
+    suspend fun delete(
+        ctx: Context,
+        source: WaSource,
+        items: List<MediaItem>,
+        onScanned: () -> Unit,
+    ): WaDeleteResult {
         val storage = storageRoot()
         val results = parallelMap(items) { m ->
             val f = File(storage, m.relativePath + m.name)
@@ -264,15 +514,29 @@ object WaFiles {
         var failed = 0
         var freed = 0L
         val scanPaths = ArrayList<String>()
+        val touchedDirs = HashSet<String>()
         items.forEachIndexed { i, m ->
             if (results[i]) {
                 ok++
                 freed += m.size
-                if (FileKinds.isMedia(m.name)) scanPaths.add(File(storage, m.relativePath + m.name).absolutePath)
+                touchedDirs.add(m.relativePath)
+                if (FileKinds.isMedia(m.name)) {
+                    scanPaths.add(File(storage, m.relativePath + m.name).absolutePath)
+                }
             } else {
                 failed++
             }
         }
+
+        // Tandai folder yang berubah supaya dibaca ulang pada pemindaian berikutnya.
+        treeFor(ctx, source)?.let { tree ->
+            val baseRel = tree.rootFile.path.removePrefix(storage.absolutePath).trim('/')
+            for (p in touchedDirs) {
+                val rel = p.trim('/').removePrefix(baseRel).trim('/')
+                tree.nodes[rel]?.mtime = -1L
+            }
+        }
+
         if (scanPaths.isEmpty()) {
             onScanned()
         } else {
