@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -127,7 +128,14 @@ sealed class GridEntry {
     abstract val month: String
 }
 
-class HeaderEntry(val label: String, val count: Int, override val month: String, dayKey: Long) : GridEntry() {
+class HeaderEntry(
+    val label: String,
+    val count: Int,
+    override val month: String,
+    dayKey: Long,
+    /** Id semua item pada tanggal ini (untuk tombol pilih semua per tanggal). */
+    val ids: List<Long>,
+) : GridEntry() {
     override val key: Any = "h$dayKey"
 }
 
@@ -220,10 +228,10 @@ private fun buildDisplay(
         val same = DateTimeFormatter.ofPattern("EEEE, d MMM", locale)
         val other = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
         val monthFmt = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
-        val perDay = HashMap<Long, Int>()
+        val perDay = HashMap<Long, ArrayList<Long>>()
         for (m in list) {
             val k = Instant.ofEpochMilli(m.takenMs).atZone(zone).toLocalDate().toEpochDay()
-            perDay[k] = (perDay[k] ?: 0) + 1
+            perDay.getOrPut(k) { ArrayList() }.add(m.id)
         }
         var lastDay = Long.MIN_VALUE
         var lastMonth = -1
@@ -238,7 +246,8 @@ private fun buildDisplay(
                     lastMonth = mk
                     month = monthFmt.format(d)
                 }
-                entries.add(HeaderEntry(dayLabel(d, today, same, other), perDay[day] ?: 0, month, day))
+                val ids = perDay[day] ?: emptyList()
+                entries.add(HeaderEntry(dayLabel(d, today, same, other), ids.size, month, day, ids))
             }
             entries.add(MediaEntry(m, i, month))
         }
@@ -803,7 +812,23 @@ fun MediaScreen(
                         contentType = { if (it is HeaderEntry) 0 else 1 },
                     ) { entry ->
                         when (entry) {
-                            is HeaderEntry -> DateHeader(entry.label, entry.count)
+                            is HeaderEntry -> {
+                                val allSelected = selecting && entry.ids.isNotEmpty() &&
+                                    entry.ids.all { it in selected }
+                                DateHeader(
+                                    label = entry.label,
+                                    count = entry.count,
+                                    selecting = selecting,
+                                    allSelected = allSelected,
+                                    onToggle = {
+                                        selected = if (allSelected) {
+                                            selected - entry.ids.toSet()
+                                        } else {
+                                            selected + entry.ids
+                                        }
+                                    },
+                                )
+                            }
                             is MediaEntry -> {
                                 val item = entry.item
                                 val sizeText = if (cleaner) {
@@ -842,7 +867,13 @@ fun MediaScreen(
 }
 
 @Composable
-private fun DateHeader(label: String, count: Int) {
+private fun DateHeader(
+    label: String,
+    count: Int,
+    selecting: Boolean,
+    allSelected: Boolean,
+    onToggle: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -860,6 +891,19 @@ private fun DateHeader(label: String, count: Int) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // Saat memilih: pilih semua item di tanggal ini, atau batalkan kalau sudah terpilih semua.
+        if (selecting) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (allSelected) "Batalkan" else "Pilih semua",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 

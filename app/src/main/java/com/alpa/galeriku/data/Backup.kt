@@ -68,6 +68,7 @@ object Backup {
                     .put("sortAsc", s.sortAsc)
                     .put("viewerBg", s.viewerBg)
                     .put("viewerSwipeUp", s.viewerSwipeUp)
+                    .put("viewerSwipeDownClose", s.viewerSwipeDownClose)
                     .put("albumSortBy", s.albumSortBy)
                     .put("albumSortReverse", s.albumSortReverse)
             )
@@ -160,6 +161,7 @@ object Backup {
                 sortAsc = o.optBoolean("sortAsc", def.sortAsc),
                 viewerBg = o.optInt("viewerBg", def.viewerBg).coerceIn(0, 1),
                 viewerSwipeUp = o.optInt("viewerSwipeUp", def.viewerSwipeUp).coerceIn(0, 5),
+                viewerSwipeDownClose = o.optBoolean("viewerSwipeDownClose", def.viewerSwipeDownClose),
                 albumSortBy = o.optInt("albumSortBy", def.albumSortBy).coerceIn(0, 5),
                 albumSortReverse = o.optBoolean("albumSortReverse", def.albumSortReverse),
             )

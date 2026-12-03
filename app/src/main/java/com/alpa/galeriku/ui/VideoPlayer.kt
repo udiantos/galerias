@@ -37,6 +37,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,8 +88,13 @@ private val resumePositions = HashMap<Long, Long>()
 
 private val SPEEDS = listOf(0.5f, 1f, 1.5f, 2f)
 
-/** Video pendek (meme dll.) otomatis diulang. */
-private const val AUTO_LOOP_MAX_MS = 30_000L
+/** Default bisu. Kalau suara dinyalakan, pilihan itu diingat untuk video berikutnya selama aplikasi terbuka. */
+private var sessionMuted = true
+
+private val AUDIO_ATTRS = AudioAttributes.Builder()
+    .setUsage(C.USAGE_MEDIA)
+    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+    .build()
 
 private fun openExternal(ctx: Context, item: MediaItem) {
     val intent = Intent(Intent.ACTION_VIEW)
@@ -220,22 +227,14 @@ private fun PlayingVideo(
             .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .build(),
-                    true,
-                )
+                // Saat bisu tidak meminta fokus audio, supaya musik dari aplikasi lain tidak terhenti.
+                setAudioAttributes(AUDIO_ATTRS, !sessionMuted)
+                volume = if (sessionMuted) 0f else 1f
                 setMediaItem(PlayerMediaItem.fromUri(item.uri))
                 val saved = resumePositions[item.id] ?: 0L
                 val nearEnd = item.durationMs > 0 && saved >= item.durationMs - 3_000
                 if (saved > 3_000 && !nearEnd) seekTo(saved)
-                repeatMode = if (item.durationMs in 1..AUTO_LOOP_MAX_MS) {
-                    Player.REPEAT_MODE_ONE
-                } else {
-                    Player.REPEAT_MODE_OFF
-                }
+                repeatMode = Player.REPEAT_MODE_OFF
                 prepare()
                 playWhenReady = true
             }
@@ -246,6 +245,7 @@ private fun PlayingVideo(
     var firstFrame by remember { mutableStateOf(false) }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var loop by remember { mutableStateOf(player.repeatMode == Player.REPEAT_MODE_ONE) }
+    var muted by remember { mutableStateOf(sessionMuted) }
     var speed by remember { mutableFloatStateOf(1f) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(item.durationMs.coerceAtLeast(0L)) }
@@ -308,6 +308,10 @@ private fun PlayingVideo(
         }
     }
     LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
+    LaunchedEffect(muted) {
+        player.volume = if (muted) 0f else 1f
+        player.setAudioAttributes(AUDIO_ATTRS, !muted)
+    }
     LaunchedEffect(loop) {
         player.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
@@ -408,15 +412,34 @@ private fun PlayingVideo(
         BottomScrim(visible = showControls) {
             val shown = (if (dragging) dragPos else positionMs).coerceIn(0L, durationMs)
             val seekFraction = if (durationMs > 0) shown.toFloat() / durationMs else 0f
-            // Baris atas: putar/jeda di kiri | waktu di tengah | kecepatan + ulang di kanan.
+            // Baris atas: putar/jeda + volume di kiri | waktu di tengah | kecepatan + ulang di kanan.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Row(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(onClick = { togglePlay() }, modifier = Modifier.size(40.dp)) {
                         Icon(
                             if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             if (playing) "Jeda" else "Putar",
                             tint = Color.White,
                             modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            muted = !muted
+                            sessionMuted = muted
+                            tick++
+                        },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                            if (muted) "Nyalakan suara" else "Matikan suara",
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }

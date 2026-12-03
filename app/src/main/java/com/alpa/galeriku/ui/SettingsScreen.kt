@@ -263,7 +263,19 @@ fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
                 selectedValue = s.viewerSwipeUp,
             ) { v -> vm.updateSettings { it.copy(viewerSwipeUp = v) } }
             Text(
-                "Aksi saat foto atau video digeser ke atas. Geser ke bawah selalu untuk menutup.",
+                "Aksi saat foto atau video digeser ke atas. Pilih \"Tidak ada\" untuk menonaktifkannya.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            SectionHeader("Geser ke bawah di penampil")
+            ChipRow(
+                options = listOf("Tutup penampil" to 1, "Tidak ada" to 0),
+                selectedValue = if (s.viewerSwipeDownClose) 1 else 0,
+            ) { v -> vm.updateSettings { it.copy(viewerSwipeDownClose = v == 1) } }
+            Text(
+                "Matikan kalau penampil sering tertutup tanpa sengaja. Tombol kembali tetap bisa dipakai.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

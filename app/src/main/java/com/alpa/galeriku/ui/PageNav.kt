@@ -193,7 +193,7 @@ val LocalPagerBar = compositionLocalOf<PagerBarInfo?> { null }
 
 /**
  * Bungkus top bar sebuah halaman. Di dalam pager, bar ini dilawan geserannya sehingga tetap diam
- * di tempat (hanya isinya memudar silih berganti), sementara bagian bawahnya yang bergeser.
+ * di tempat (isinya langsung berganti di pertengahan geseran, tanpa memudar), sementara bagian bawahnya yang bergeser.
  * Di luar pager (Favorit, Sampah, isi album, dll.) isinya ditampilkan apa adanya.
  */
 @Composable
@@ -210,7 +210,8 @@ fun PagerFixedBar(content: @Composable () -> Unit) {
                 // Jarak halaman ini dari posisi pager saat ini (0 = tepat di layar, +-1 = satu halaman).
                 val d = info.index - (info.state.currentPage + info.state.currentPageOffsetFraction)
                 translationX = -d * size.width
-                alpha = (1f - abs(d)).coerceIn(0f, 1f)
+                // Tanpa animasi pudar: bar milik halaman terdekat langsung tampil penuh, sisanya hilang.
+                alpha = if (d > -0.5f && d <= 0.5f) 1f else 0f
             },
     ) { content() }
 }

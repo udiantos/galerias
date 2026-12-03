@@ -195,6 +195,7 @@ fun ViewerScreen(
 
     // Gestur dibuat sekali per halaman, jadi panggil versi terbaru lewat state.
     val runUpNow by rememberUpdatedState({ m: MediaItem -> runUpAction(m) })
+    val downCloseNow by rememberUpdatedState(vm.settings.viewerSwipeDownClose)
 
     val bgWhite = vm.settings.viewerBg == 1
     val bgBase = if (bgWhite) Color.White else Color.Black
@@ -218,18 +219,18 @@ fun ViewerScreen(
                     Modifier
                         .fillMaxSize()
                         .swipeVertical(
-                            enabled = !zoomed,
+                            enabled = !zoomed && (vm.settings.viewerSwipeDownClose || upAction != SwipeUp.NONE),
                             // Ke atas digeser lebih berat supaya terasa "menarik"; tanpa aksi, tidak bergerak.
                             onDrag = { total ->
                                 dragY = when {
-                                    total >= 0f -> total
+                                    total >= 0f -> if (downCloseNow) total else 0f
                                     upActionNow == SwipeUp.NONE -> 0f
                                     else -> total * 0.4f
                                 }
                             },
                             onEnd = { total ->
                                 when {
-                                    total > thresholdPx -> onClose()
+                                    total > thresholdPx && downCloseNow -> onClose()
                                     total < -thresholdPx && upActionNow != SwipeUp.NONE -> {
                                         runUpNow(m)
                                         settle()
@@ -426,6 +427,16 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
     // Terisi kalau gambarnya animasi (GIF / WebP animasi): ketuk di tengah untuk jeda/lanjut.
     var animatable by remember { mutableStateOf<android.graphics.drawable.Animatable?>(null) }
     var paused by remember { mutableStateOf(false) }
+    // Naik setiap animasi dijeda; label "Animasi dijeda" hanya tampil sebentar lalu hilang.
+    var pauseTick by remember { mutableStateOf(0) }
+    var pauseHint by remember { mutableStateOf(false) }
+    LaunchedEffect(pauseTick) {
+        if (pauseTick > 0) {
+            pauseHint = true
+            kotlinx.coroutines.delay(1_200)
+            pauseHint = false
+        }
+    }
 
     // Batasi geseran supaya tepi gambar tidak lepas dari layar.
     fun clampOffset(o: Offset, s: Float): Offset {
@@ -445,7 +456,12 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
                         val inCenter = tap.x in box.width * 0.3f..box.width * 0.7f &&
                             tap.y in box.height * 0.35f..box.height * 0.65f
                         if (a != null && inCenter) {
-                            if (paused) a.start() else a.stop()
+                            if (paused) {
+                                a.start()
+                            } else {
+                                a.stop()
+                                pauseTick++
+                            }
                             paused = !paused
                         } else {
                             onTap()
@@ -508,18 +524,24 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
                     translationY = offset.y
                 },
         )
-        if (paused) {
+        AnimatedVisibility(
+            visible = pauseHint,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            // Hanya teks dengan sedikit bayangan, tanpa latar.
             androidx.compose.material3.Text(
-                "Dijeda",
+                "Animasi dijeda",
                 color = androidx.compose.ui.graphics.Color.White,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 120.dp)
-                    .background(
-                        androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f),
-                        androidx.compose.foundation.shape.RoundedCornerShape(50),
-                    )
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                style = androidx.compose.ui.text.TextStyle(
+                    fontSize = 15.sp,
+                    shadow = androidx.compose.ui.graphics.Shadow(
+                        color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.8f),
+                        offset = Offset(0f, 2f),
+                        blurRadius = 6f,
+                    ),
+                ),
             )
         }
     }

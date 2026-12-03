@@ -50,3 +50,7 @@ Hasil: `app/build/outputs/apk/debug/app-release.apk`
 - Favorit, album, dan sampah disimpan lokal di aplikasi. Kalau aplikasi di-uninstall, data itu hilang (foto aslinya tidak).
 - Filter ekstensi (jpg, webp, gif, mp4, …) di mode cari: pilih satu atau lebih, ikut menghitung jumlah dan ukuran
 - GIF dan WebP animasi bergerak di penampil (ketuk tengah untuk jeda); thumbnail grid tetap diam, GIF diberi label; Info menampilkan status animasi WebP
+- Pemutar video: tombol volume (default bisu, ingat pilihan selama aplikasi terbuka), ulang default mati
+- Setelan: geser ke bawah di penampil (tutup) bisa dimatikan; geser ke atas bisa dimatikan lewat "Tidak ada"
+- Saat memilih item, tiap header tanggal punya tombol "Pilih semua" / "Batalkan" untuk seluruh item di tanggal itu
+- Judul halaman (Galeriku/Foto/Video/Album) berganti langsung saat geser antar halaman, tanpa animasi pudar

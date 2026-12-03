@@ -35,6 +35,8 @@ data class AppSettings(
     val viewerBg: Int = 0,
     /** Aksi geser ke atas di penampil: 0 = info, 1 = hapus, 2 = favorit, 3 = bagikan, 4 = album, 5 = tidak ada */
     val viewerSwipeUp: Int = 0,
+    /** Geser ke bawah di penampil untuk menutup. */
+    val viewerSwipeDownClose: Boolean = true,
     /** Urutan halaman Album: 0 = default (urutan atur sendiri), 1 = terakhir diubah, 2 = terakhir ditambahkan, 3 = jumlah item, 4 = ukuran, 5 = nama */
     val albumSortBy: Int = 0,
     /** True = urutan dibalik dari bentuk aslinya (terbaru -> terlama, terbanyak -> tersedikit, dst.) */
