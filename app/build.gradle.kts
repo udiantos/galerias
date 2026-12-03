@@ -70,6 +70,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // GIF dan WebP animasi lewat ImageDecoder bawaan Android (tanpa library native tambahan).
+    implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Pemutar video bawaan (tanpa media3-ui; kontrolnya dibuat sendiri dengan Compose).

@@ -48,3 +48,5 @@ Hasil: `app/build/outputs/apk/debug/app-release.apk`
 - "Sampah" bersifat di dalam aplikasi: file asli tetap ada di HP sampai dihapus permanen, jadi aplikasi galeri lain masih bisa menampilkannya.
 - Penghapusan permanen selalu memunculkan dialog konfirmasi dari Android. Itu aturan sistem, tidak bisa dilewati.
 - Favorit, album, dan sampah disimpan lokal di aplikasi. Kalau aplikasi di-uninstall, data itu hilang (foto aslinya tidak).
+- Filter ekstensi (jpg, webp, gif, mp4, …) di mode cari: pilih satu atau lebih, ikut menghitung jumlah dan ukuran
+- GIF dan WebP animasi bergerak di penampil (ketuk tengah untuk jeda); thumbnail grid tetap diam, GIF diberi label; Info menampilkan status animasi WebP

@@ -36,6 +36,10 @@ object MediaInfo {
         add("Nama", item.name)
         add("Lokasi", item.relativePath.ifBlank { item.folder })
         add("Jenis", ctx.contentResolver.getType(item.uri))
+        // Dicek hanya di sini (satu file, saat Info dibuka), bukan di grid.
+        if (!item.isVideo && FileKinds.extOf(item.name) == "webp") {
+            isAnimatedWebp(ctx, item)?.let { add("Animasi", if (it) "Ya" else "Tidak") }
+        }
         add(
             "Ukuran",
             "${Formatter.formatShortFileSize(ctx, item.size)} (${"%,d".format(item.size)} byte)",
@@ -52,6 +56,26 @@ object MediaInfo {
 
         if (item.isVideo) readVideo(ctx, item, out) else readExif(ctx, item, out)
         return out
+    }
+
+    /** WebP animasi: header RIFF/WEBP/VP8X dengan bit animasi (0x02) menyala di byte flag. null = gagal dibaca. */
+    private fun isAnimatedWebp(ctx: Context, item: MediaItem): Boolean? = try {
+        ctx.contentResolver.openInputStream(item.uri)?.use { s ->
+            val h = ByteArray(32)
+            var n = 0
+            while (n < h.size) {
+                val r = s.read(h, n, h.size - n)
+                if (r < 0) break
+                n += r
+            }
+            n >= 21 &&
+                String(h, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+                String(h, 8, 4, Charsets.US_ASCII) == "WEBP" &&
+                String(h, 12, 4, Charsets.US_ASCII) == "VP8X" &&
+                (h[20].toInt() and 0x02) != 0
+        }
+    } catch (e: Exception) {
+        null
     }
 
     private fun fmtDurationLong(ms: Long): String {

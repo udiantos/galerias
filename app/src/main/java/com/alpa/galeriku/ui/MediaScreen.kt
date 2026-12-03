@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -96,6 +97,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alpa.galeriku.GalleryViewModel
+import com.alpa.galeriku.data.FileKinds
 import com.alpa.galeriku.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -159,6 +161,7 @@ private fun buildDisplay(
     items: List<MediaItem>,
     query: String,
     filter: MediaFilter,
+    exts: Set<String>,
     sortBy: Int,
     asc: Boolean,
     sortable: Boolean,
@@ -175,6 +178,11 @@ private fun buildDisplay(
                 MediaFilter.ALL -> true
             }
         }
+    }
+
+    // Filter ekstensi: dari nama file yang sudah ada di memori, tanpa membaca file.
+    if (exts.isNotEmpty()) {
+        list = list.filter { FileKinds.extOf(it.name) in exts }
     }
 
     val q = query.trim()
@@ -276,6 +284,8 @@ fun MediaScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(MediaFilter.ALL) }
+    var exts by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var extMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var showJump by remember { mutableStateOf(false) }
@@ -291,9 +301,16 @@ fun MediaScreen(
     val sortBy = if (cleaner) cleanSortBy else vm.settings.sortBy
     val asc = if (cleaner) cleanAsc else vm.settings.sortAsc
 
-    val display by produceState(DisplayData.EMPTY, items, query, filter, sortBy, asc, trashMode) {
+    val display by produceState(DisplayData.EMPTY, items, query, filter, exts, sortBy, asc, trashMode) {
         value = withContext(Dispatchers.Default) {
-            buildDisplay(items, query, filter, sortBy, asc, !trashMode)
+            buildDisplay(items, query, filter, exts, sortBy, asc, !trashMode)
+        }
+    }
+
+    // Daftar ekstensi beserta jumlahnya, terbanyak dulu.
+    val extCounts by produceState(emptyList<Pair<String, Int>>(), items) {
+        value = withContext(Dispatchers.Default) {
+            items.groupingBy { FileKinds.extOf(it.name) }.eachCount().toList().sortedByDescending { it.second }
         }
     }
 
@@ -310,9 +327,10 @@ fun MediaScreen(
         searching = false
         query = ""
         filter = MediaFilter.ALL
+        exts = emptySet()
     }
 
-    LaunchedEffect(query, filter, sortBy, asc) { gridState.scrollToItem(0) }
+    LaunchedEffect(query, filter, exts, sortBy, asc) { gridState.scrollToItem(0) }
     LaunchedEffect(searching) {
         if (searching) {
             try {
@@ -557,6 +575,40 @@ fun MediaScreen(
                         label = { Text(f.label) },
                     )
                 }
+                Box {
+                    FilterChip(
+                        selected = exts.isNotEmpty(),
+                        onClick = { extMenu = true },
+                        label = { Text("Ekstensi") },
+                        trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
+                    )
+                    DropdownMenu(expanded = extMenu, onDismissRequest = { extMenu = false }) {
+                        if (exts.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Hapus pilihan") },
+                                onClick = { exts = emptySet() },
+                            )
+                        }
+                        // Menu tetap terbuka supaya bisa memilih lebih dari satu.
+                        extCounts.forEach { (e, n) ->
+                            DropdownMenuItem(
+                                text = { Text("${e.ifEmpty { "(tanpa ekstensi)" }} ($n)") },
+                                onClick = { exts = if (e in exts) exts - e else exts + e },
+                                trailingIcon = {
+                                    if (e in exts) Icon(Icons.Filled.Check, null, Modifier.size(18.dp))
+                                },
+                            )
+                        }
+                    }
+                }
+                exts.sorted().forEach { e ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { exts = exts - e },
+                        label = { Text(e.ifEmpty { "(tanpa ekstensi)" }) },
+                        trailingIcon = { Icon(Icons.Filled.Close, "Hapus", Modifier.size(16.dp)) },
+                    )
+                }
             }
             Text(
                 "${display.media.size} hasil",
@@ -625,7 +677,7 @@ fun MediaScreen(
         }
       }
 
-        val filtering = searching && (query.isNotBlank() || filter != MediaFilter.ALL)
+        val filtering = searching && (query.isNotBlank() || filter != MediaFilter.ALL || exts.isNotEmpty())
         val infoLine: String? = when {
             filtering -> "${display.media.size} hasil · $totalSizeText"
             searching -> null
@@ -666,7 +718,7 @@ fun MediaScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        } else if (searching && display.media.isEmpty() && (query.isNotBlank() || filter != MediaFilter.ALL)) {
+        } else if (searching && display.media.isEmpty() && (query.isNotBlank() || filter != MediaFilter.ALL || exts.isNotEmpty())) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Tidak ada hasil", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

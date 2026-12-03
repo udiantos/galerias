@@ -423,6 +423,9 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    // Terisi kalau gambarnya animasi (GIF / WebP animasi): ketuk di tengah untuk jeda/lanjut.
+    var animatable by remember { mutableStateOf<android.graphics.drawable.Animatable?>(null) }
+    var paused by remember { mutableStateOf(false) }
 
     // Batasi geseran supaya tepi gambar tidak lepas dari layar.
     fun clampOffset(o: Offset, s: Float): Offset {
@@ -437,7 +440,17 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
             .onSizeChanged { box = it }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { onTap() },
+                    onTap = { tap ->
+                        val a = animatable
+                        val inCenter = tap.x in box.width * 0.3f..box.width * 0.7f &&
+                            tap.y in box.height * 0.35f..box.height * 0.65f
+                        if (a != null && inCenter) {
+                            if (paused) a.start() else a.stop()
+                            paused = !paused
+                        } else {
+                            onTap()
+                        }
+                    },
                     onDoubleTap = { tap ->
                         if (scale > 1f) {
                             scale = 1f
@@ -482,6 +495,10 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
             model = ImageRequest.Builder(ctx).data(uri).size(2048).build(),
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            onSuccess = { state ->
+                animatable = state.result.drawable as? android.graphics.drawable.Animatable
+                paused = false
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -491,5 +508,19 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
                     translationY = offset.y
                 },
         )
+        if (paused) {
+            androidx.compose.material3.Text(
+                "Dijeda",
+                color = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 120.dp)
+                    .background(
+                        androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f),
+                        androidx.compose.foundation.shape.RoundedCornerShape(50),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
     }
 }

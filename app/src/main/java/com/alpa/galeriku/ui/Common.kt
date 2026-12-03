@@ -156,6 +156,21 @@ fun Thumb(
             }
         }
 
+        // Label GIF cukup dari ekstensi, jadi tidak ada pembacaan file tambahan saat scroll.
+        if (!item.isVideo && FileKinds.extOf(item.name) == "gif") {
+            Text(
+                "GIF",
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
+
         if (sizeText != null) {
             Text(
                 sizeText,
