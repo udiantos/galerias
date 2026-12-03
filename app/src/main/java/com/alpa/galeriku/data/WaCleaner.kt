@@ -59,10 +59,19 @@ object WaCleaner {
             .sortedByDescending { it.size }
     }
 
-    fun subLabel(sub: String): String = when (sub) {
-        "" -> "Diterima"
-        "Sent" -> "Terkirim"
-        else -> sub
+    private val weekFolder = Regex("""^(\d{4})(\d{2})$""")
+
+    fun subLabel(sub: String): String {
+        when (sub) {
+            "" -> return "Diterima"
+            "Sent" -> return "Terkirim"
+        }
+        // Pesan suara disimpan per minggu dengan nama folder tahun+minggu, misalnya 202646.
+        weekFolder.matchEntire(sub)?.let { m ->
+            val week = m.groupValues[2].toInt()
+            if (week in 1..53) return "Minggu $week · ${m.groupValues[1]}"
+        }
+        return sub
     }
 
     fun categoryLabel(folder: String): String {

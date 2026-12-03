@@ -48,7 +48,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.alpa.galeriku.GalleryViewModel
+import com.alpa.galeriku.data.WaCleaner
 import com.alpa.galeriku.data.WaExtCategory
+import com.alpa.galeriku.data.WaFiles
+import com.alpa.galeriku.data.WaSource
 import java.text.NumberFormat
 
 /** Yang dibuka dari pembersih: satu jenis media ([sub] = null berarti semua asal) atau satu kelompok. */
@@ -61,9 +64,61 @@ class WaExtState {
     var scanning by mutableStateOf(false)
     /** Dinaikkan untuk memindai ulang (setelah hapus atau tombol segarkan). */
     var version by mutableIntStateOf(0)
+    var measureDone by mutableIntStateOf(0)
+    var measureTotal by mutableIntStateOf(0)
+
+    /** Ukuran yang sudah dihitung: "folder|asal" -> (jumlah file, ukuran). Dipakai ulang kalau jumlah file sama. */
+    val cache = HashMap<String, Pair<Int, Long>>()
+
+    /** Memindai ulang dari nol (ukuran dihitung lagi). */
+    fun rescanAll() {
+        cache.clear()
+        version++
+    }
+}
+
+/**
+ * Ringkasan jumlah file muncul seketika, lalu ukuran dihitung satu kelompok demi satu kelompok
+ * (yang kecil dulu) sambil mengisi kartu. Kelompok yang jumlah filenya tidak berubah memakai
+ * ukuran lama, jadi setelah hapus hanya yang berubah yang dihitung ulang.
+ */
+suspend fun WaExtState.scan(source: WaSource) {
+    scanning = true
+    try {
+        val outline = WaFiles.outline(source)
+        categories = outline.map { c ->
+            WaExtCategory(
+                c.dir, c.label, c.hidden,
+                c.groups.map { g ->
+                    val hit = cache["${c.dir}|${g.subKey}"]
+                    if (hit != null && hit.first == g.count) g.withSize(hit.second) else g
+                },
+            )
+        }
+        val todo = categories.orEmpty()
+            .flatMap { c -> c.groups.filter { it.size < 0 }.map { g -> c.dir to g } }
+            .sortedBy { it.second.count }
+        measureTotal = todo.size
+        measureDone = 0
+        for ((dir, g) in todo) {
+            val size = WaFiles.measure(source, dir, g.subKey)
+            cache["$dir|${g.subKey}"] = g.count to size
+            categories = categories.orEmpty().map { c ->
+                if (c.dir != dir) c else WaExtCategory(
+                    c.dir, c.label, c.hidden,
+                    c.groups.map { x -> if (x.subKey == g.subKey) x.withSize(size) else x },
+                )
+            }
+            measureDone++
+        }
+    } finally {
+        scanning = false
+    }
 }
 
 private fun fmtCount(n: Int): String = NumberFormat.getIntegerInstance().format(n)
+
+private fun toL(n: Int): Long = n.toLong()
 
 private class GroupRow(val key: String, val label: String, val count: Int, val size: Long, val hidden: Boolean)
 
@@ -112,7 +167,7 @@ fun WaCleanerScreen(
             },
             actions = {
                 if (extended && allFiles) {
-                    IconButton(onClick = { ext.version++ }) {
+                    IconButton(onClick = { ext.rescanAll() }) {
                         Icon(Icons.Filled.Refresh, "Pindai ulang")
                     }
                 }
@@ -161,23 +216,30 @@ fun WaCleanerScreen(
         } else {
             val cats = ext.categories
             when {
-                cats == null || (ext.scanning && cats.isEmpty()) -> Column(Modifier.padding(16.dp)) {
+                cats == null -> Column(Modifier.padding(16.dp)) {
                     Text("Memindai folder WhatsApp…", color = scheme.onSurfaceVariant)
                     Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 cats.isEmpty() -> Info("Folder Media WhatsApp Business tidak ditemukan atau kosong.")
                 else -> {
-                    val rows = cats.map { c ->
-                        CatRow(
-                            c.dir, c.label, c.count, c.size, c.hidden,
-                            c.groups.map { GroupRow(it.subKey, it.subLabel, it.count, it.size, it.hidden) },
-                        )
-                    }
+                    // Selama ukuran dihitung urutan mengikuti jumlah file (supaya tidak melompat-lompat);
+                    // setelah selesai, urut dari yang terbesar.
+                    val measuring = ext.scanning
+                    val rows = cats
+                        .sortedByDescending { if (measuring) toL(it.count) else it.size }
+                        .map { c ->
+                            CatRow(
+                                c.dir, c.label, c.count, c.size, c.hidden,
+                                c.groups
+                                    .sortedByDescending { if (measuring) toL(it.count) else it.size }
+                                    .map { GroupRow(it.subKey, it.subLabel, it.count, it.size, it.hidden) },
+                            )
+                        }
                     CatList(
                         rows = rows,
                         unit = "file",
-                        busy = ext.scanning,
+                        progress = if (measuring) ext.measureDone to ext.measureTotal else null,
                         footnote = "Mode Lengkap membaca folder langsung, jadi stiker, dokumen, dan folder " +
                             "ber-.nomedia ikut terhitung. Yang bertanda tersembunyi tidak muncul di galeri " +
                             "biasa.\n\nMenghapus dari sini menghapus file aslinya dan tidak bisa dipulihkan. " +
@@ -241,12 +303,14 @@ private fun CatList(
     unit: String,
     footnote: String,
     onOpen: (WaRef) -> Unit,
-    busy: Boolean = false,
+    /** (selesai, total) selama ukuran masih dihitung; null kalau sudah selesai. */
+    progress: Pair<Int, Int>? = null,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val palette = listOf(scheme.primary, scheme.tertiary, scheme.secondary, scheme.error, scheme.outline)
-    val totalSize = rows.sumOf { it.size }
+    val sizeKnown = rows.all { it.size >= 0 }
+    val totalSize = if (sizeKnown) rows.sumOf { it.size } else -1L
     val totalCount = rows.sumOf { it.count }
 
     LazyColumn(
@@ -262,32 +326,45 @@ private fun CatList(
         item {
             Surface(shape = RoundedCornerShape(20.dp), color = scheme.surfaceVariant) {
                 Column(Modifier.padding(16.dp)) {
-                    Text(fmtSize(ctx, totalSize), style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        if (sizeKnown) fmtSize(ctx, totalSize) else "Menghitung…",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
                     Text(
                         "${fmtCount(totalCount)} $unit",
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(12.dp))
-                    // Porsi ukuran tiap jenis media.
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                    ) {
-                        rows.forEachIndexed { i, c ->
-                            Box(
-                                Modifier
-                                    .weight(c.size.coerceAtLeast(1L).toFloat())
-                                    .fillMaxHeight()
-                                    .background(palette[i % palette.size])
-                            )
+                    if (sizeKnown) {
+                        // Porsi ukuran tiap jenis media.
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                        ) {
+                            rows.forEachIndexed { i, c ->
+                                Box(
+                                    Modifier
+                                        .weight(c.size.coerceAtLeast(1L).toFloat())
+                                        .fillMaxHeight()
+                                        .background(palette[i % palette.size])
+                                )
+                            }
                         }
-                    }
-                    if (busy) {
-                        Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (progress != null) {
+                        val (done, total) = progress
+                        Text(
+                            "Menghitung ukuran: $done dari $total",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { if (total > 0) done.toFloat() / total else 0f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -329,7 +406,10 @@ private fun CategoryCard(cat: CatRow, dot: Color, onOpen: (WaRef) -> Unit) {
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                Text(fmtSize(ctx, cat.size), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (cat.size >= 0) fmtSize(ctx, cat.size) else "…",
+                    style = MaterialTheme.typography.titleSmall,
+                )
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
@@ -352,7 +432,7 @@ private fun CategoryCard(cat: CatRow, dot: Color, onOpen: (WaRef) -> Unit) {
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            "${fmtCount(g.count)} item · ${fmtSize(ctx, g.size)}",
+                            "${fmtCount(g.count)} item" + if (g.size >= 0) " · ${fmtSize(ctx, g.size)}" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )

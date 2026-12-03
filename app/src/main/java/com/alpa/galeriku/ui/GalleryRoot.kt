@@ -213,14 +213,11 @@ private fun GalleryMain(vm: GalleryViewModel) {
     // Pindai folder WhatsApp saat mode Lengkap dibuka (dan setiap kali diminta ulang).
     LaunchedEffect(tab, waExtended, allFiles, waExt.version) {
         if (tab == Page.WA_CLEANER && waExtended && allFiles) {
-            waExt.scanning = true
             try {
-                waExt.categories = withContext(Dispatchers.IO) { WaFiles.scan(WaCleaner.BUSINESS) }
+                waExt.scan(WaCleaner.BUSINESS)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                waExt.categories = emptyList()
-            } finally {
-                waExt.scanning = false
+                if (waExt.categories == null) waExt.categories = emptyList()
             }
         }
     }
@@ -545,9 +542,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         } else if (waExtended) {
                             val loaded by produceState<List<MediaItem>?>(null, ref, waExt.version) {
                                 value = try {
-                                    withContext(Dispatchers.IO) {
-                                        WaFiles.list(context, WaCleaner.BUSINESS, ref.category, ref.sub)
-                                    }
+                                    WaFiles.list(context, WaCleaner.BUSINESS, ref.category, ref.sub)
                                 } catch (e: Exception) {
                                     if (e is kotlinx.coroutines.CancellationException) throw e
                                     emptyList()
@@ -681,11 +676,9 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     extDeleteTarget = null
                     scope.launch {
                         busy = "Menghapus ${targets.size} file…"
-                        val r = withContext(Dispatchers.IO) {
-                            WaFiles.delete(context, targets) {
-                                // Galeri dimuat ulang setelah pemindaian ulang selesai.
-                                Handler(Looper.getMainLooper()).post { vm.refresh() }
-                            }
+                        val r = WaFiles.delete(context, targets) {
+                            // Galeri dimuat ulang setelah pemindaian ulang selesai.
+                            Handler(Looper.getMainLooper()).post { vm.refresh() }
                         }
                         busy = null
                         waExt.version++
