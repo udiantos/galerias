@@ -70,7 +70,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.Canvas as GraphicsCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -251,6 +261,7 @@ fun ViewerScreen(
                     } else {
                         ZoomableImage(
                             uri = m.uri,
+                            lightBg = bgWhite,
                             onTap = { showBars = !showBars },
                             onZoomed = { zoomed = it },
                         )
@@ -417,10 +428,32 @@ private fun Modifier.swipeVertical(
     }
 }
 
+/**
+ * Pola kotak catur untuk di belakang gambar transparan. Latar Hitam memakai dua abu gelap,
+ * latar Putih memakai putih dan abu sangat muda, supaya gambar hitam/putih tetap terbaca.
+ */
+private fun checkerBrush(light: Boolean, squarePx: Int): ShaderBrush {
+    val a = if (light) Color(0xFFFFFFFF) else Color(0xFF3A3A3A)
+    val b = if (light) Color(0xFFDCDCDC) else Color(0xFF555555)
+    val s = squarePx.toFloat()
+    val bmp = ImageBitmap(squarePx * 2, squarePx * 2)
+    val c = GraphicsCanvas(bmp)
+    val pa = Paint().apply { color = a }
+    val pb = Paint().apply { color = b }
+    c.drawRect(0f, 0f, s * 2, s * 2, pa)
+    c.drawRect(s, 0f, s * 2, s, pb)
+    c.drawRect(0f, s, s, s * 2, pb)
+    return ShaderBrush(ImageShader(bmp, TileMode.Repeated, TileMode.Repeated))
+}
+
 /** Gambar dengan cubit-untuk-zoom (mengikuti titik jari), geser saat di-zoom, dan ketuk dua kali di titik ketukan. */
 @Composable
-private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Unit) {
+private fun ZoomableImage(uri: Uri, lightBg: Boolean, onTap: () -> Unit, onZoomed: (Boolean) -> Unit) {
     val ctx = LocalContext.current
+    // Perbandingan lebar/tinggi gambar yang sudah dimuat (0 = belum tahu). Dipakai untuk kotak catur.
+    var aspect by remember(uri) { mutableFloatStateOf(0f) }
+    val squarePx = with(LocalDensity.current) { 8.dp.toPx() }.coerceAtLeast(4f).toInt()
+    val checker = remember(lightBg, squarePx) { checkerBrush(lightBg, squarePx) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var box by remember { mutableStateOf(IntSize.Zero) }
@@ -448,7 +481,20 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
     Box(
         Modifier
             .fillMaxSize()
+            .clipToBounds()
             .onSizeChanged { box = it }
+            .drawBehind {
+                // Kotak catur hanya di area gambar, mengikuti zoom dan geser. Ukuran kotak tetap.
+                if (aspect > 0f && size.width > 0f && size.height > 0f) {
+                    val fitW = if (size.width / size.height > aspect) size.height * aspect else size.width
+                    val fitH = fitW / aspect
+                    val w = fitW * scale
+                    val h = fitH * scale
+                    val left = size.width / 2f + offset.x - w / 2f
+                    val top = size.height / 2f + offset.y - h / 2f
+                    translate(left, top) { drawRect(brush = checker, size = Size(w, h)) }
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { tap ->
@@ -512,7 +558,11 @@ private fun ZoomableImage(uri: Uri, onTap: () -> Unit, onZoomed: (Boolean) -> Un
             contentDescription = null,
             contentScale = ContentScale.Fit,
             onSuccess = { state ->
-                animatable = state.result.drawable as? android.graphics.drawable.Animatable
+                val d = state.result.drawable
+                if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                    aspect = d.intrinsicWidth.toFloat() / d.intrinsicHeight
+                }
+                animatable = d as? android.graphics.drawable.Animatable
                 paused = false
             },
             modifier = Modifier
