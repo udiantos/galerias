@@ -58,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.setValue
@@ -505,6 +506,10 @@ private fun GalleryMain(vm: GalleryViewModel) {
         },
     )
 
+    // Saat sebuah album dibuka, halaman utama (pager) dicopot dari layar. Holder ini menyimpan posisi
+    // scroll tiap halaman dan mengembalikannya saat kembali, jadi tidak lompat ke paling atas.
+    val saveableHolder = rememberSaveableStateHolder()
+
     // Geser kiri/kanan untuk pindah antara Semua, Foto, Video, dan Album.
     val pagerState = rememberPagerState(
         initialPage = MainPages.indexOf(mainTab).coerceAtLeast(0),
@@ -542,7 +547,8 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         onBack = { openAlbum = null },
                         onRenamed = { openAlbum = AlbumRef(it, true) },
                     )
-                    tab in MainPages -> HorizontalPager(
+                    tab in MainPages -> saveableHolder.SaveableStateProvider("main-pages") {
+                      HorizontalPager(
                         state = pagerState,
                         modifier = Modifier
                             .fillMaxSize()
@@ -588,6 +594,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             else -> AlbumsScreen(vm, nav = pageNav) { openAlbum = it }
                         }
                       }
+                    }
                     }
                     tab == Page.FAVORITES -> MediaScreen(
                         title = "Favorit",
