@@ -50,6 +50,7 @@ class WaChatsState {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaChatsScreen(
+    label: String,
     state: WaChatsState,
     allFiles: Boolean,
     onBack: () -> Unit,
@@ -67,7 +68,7 @@ fun WaChatsScreen(
                 Column {
                     Text("Media per chat")
                     Text(
-                        "WhatsApp Business",
+                        label,
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )

@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.alpa.galeriku.GalleryViewModel
+import com.alpa.galeriku.data.WaCategory
 import com.alpa.galeriku.data.WaExtCategory
 import com.alpa.galeriku.data.WaFiles
 import com.alpa.galeriku.data.WaSource
@@ -110,11 +111,14 @@ private class CatRow(
     val groups: List<GroupRow>,
 )
 
-/** Pembersih WhatsApp Business: foto dan video yang dikenali galeri Android, per jenis dan asal. */
+/** Pembersih WhatsApp: foto dan video yang dikenali galeri Android, per jenis dan asal. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaCleanerScreen(
     vm: GalleryViewModel,
+    /** Nama aplikasi, misalnya "WhatsApp" atau "WhatsApp Business". */
+    label: String,
+    categories: List<WaCategory>,
     onBack: () -> Unit,
     onOpen: (WaRef) -> Unit,
     onAdvanced: () -> Unit,
@@ -127,7 +131,7 @@ fun WaCleanerScreen(
                 Column {
                     Text("Pembersih WhatsApp")
                     Text(
-                        "WhatsApp Business",
+                        label,
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -140,7 +144,7 @@ fun WaCleanerScreen(
             },
         )
 
-        val rows = vm.waBusiness.map { c ->
+        val rows = categories.map { c ->
             CatRow(
                 c.key, c.label, c.count, c.size, false,
                 c.groups.map { GroupRow(it.subKey, it.subLabel, it.count, it.size, false) },
@@ -152,7 +156,7 @@ fun WaCleanerScreen(
                 AdvancedLink(onAdvanced)
             }
             rows.isEmpty() -> Column {
-                Info("Belum ada foto atau video WhatsApp Business yang ditemukan.")
+                Info("Belum ada foto atau video $label yang ditemukan.")
                 AdvancedLink(onAdvanced)
             }
             else -> CatList(
@@ -177,6 +181,7 @@ fun WaCleanerScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WaAdvancedScreen(
+    label: String,
     ext: WaExtState,
     allFiles: Boolean,
     chatCount: Int,
@@ -192,7 +197,7 @@ fun WaAdvancedScreen(
                 Column {
                     Text("Tingkat lanjut")
                     Text(
-                        "WhatsApp Business · semua file",
+                        "$label · semua file",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -224,7 +229,7 @@ fun WaAdvancedScreen(
                 Spacer(Modifier.height(12.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            cats.isEmpty() -> Info("Folder Media WhatsApp Business tidak ditemukan atau kosong.")
+            cats.isEmpty() -> Info("Folder Media $label tidak ditemukan atau kosong.")
             else -> {
                 // Selama ukuran dihitung urutan mengikuti jumlah file (supaya tidak melompat-lompat);
                 // setelah selesai, urut dari yang terbesar.
@@ -403,20 +408,19 @@ private fun CatList(
                     )
                     Spacer(Modifier.height(14.dp))
                     if (sizeKnown) {
-                        // Porsi ukuran tiap jenis media, dengan celah tipis antar segmen.
-                        val minShare = totalSize * 0.02f
+                        // Porsi ukuran tiap jenis media: satu batang utuh, segmen kecil diberi lebar minimum.
+                        val minShare = totalSize * 0.012f
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .height(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp)),
                         ) {
                             rows.forEachIndexed { i, c ->
                                 Box(
                                     Modifier
                                         .weight(maxOf(c.size.toFloat(), minShare, 1f))
                                         .fillMaxHeight()
-                                        .clip(RoundedCornerShape(6.dp))
                                         .background(WaPalette[i % WaPalette.size])
                                 )
                             }

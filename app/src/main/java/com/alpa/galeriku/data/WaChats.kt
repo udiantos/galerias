@@ -18,10 +18,10 @@ class WaChatTotals(val count: Int, val size: Long)
 /** Menyimpan daftar chat yang sudah diimpor di penyimpanan aplikasi (isi pesan tidak disimpan). */
 object WaChatStore {
 
-    private fun file(ctx: Context) = File(ctx.filesDir, "wa_chats.json")
+    private fun file(ctx: Context, source: WaSource) = File(ctx.filesDir, source.chatsFile)
 
-    fun load(ctx: Context): List<WaChat> {
-        val f = file(ctx)
+    fun load(ctx: Context, source: WaSource): List<WaChat> {
+        val f = file(ctx, source)
         if (!f.exists()) return emptyList()
         return try {
             val arr = JSONObject(f.readText(Charsets.UTF_8)).getJSONArray("chats")
@@ -35,7 +35,7 @@ object WaChatStore {
         }
     }
 
-    fun save(ctx: Context, chats: List<WaChat>) {
+    fun save(ctx: Context, source: WaSource, chats: List<WaChat>) {
         try {
             val arr = JSONArray()
             for (c in chats) {
@@ -47,9 +47,9 @@ object WaChatStore {
                         .put("names", JSONArray(c.names))
                 )
             }
-            val tmp = File(file(ctx).path + ".tmp")
+            val tmp = File(file(ctx, source).path + ".tmp")
             tmp.writeText(JSONObject().put("chats", arr).toString(), Charsets.UTF_8)
-            tmp.renameTo(file(ctx))
+            tmp.renameTo(file(ctx, source))
         } catch (e: Exception) {
             // Gagal menyimpan: daftar tetap ada di memori sampai aplikasi ditutup.
         }

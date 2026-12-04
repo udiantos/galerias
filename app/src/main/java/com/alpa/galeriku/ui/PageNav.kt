@@ -62,6 +62,8 @@ object Page {
     const val VIDEOS = 5
     const val ALL = 6
     const val WA_CLEANER = 7
+    /** Pembersih WhatsApp Business (memakai layar yang sama dengan WA_CLEANER). */
+    const val WA_BIZ = 8
 }
 
 /** current = halaman aktif; onSelect = pindah halaman utama; onOpen = buka halaman sekunder (ada tombol kembali). */
@@ -153,6 +155,7 @@ fun PageMoreMenu(
                 Triple(Page.FAVORITES, "Favorit", Icons.Filled.Favorite),
                 Triple(Page.TRASH, "Sampah", Icons.Filled.Delete),
                 Triple(Page.WA_CLEANER, "Pembersih WhatsApp", Icons.Filled.CleaningServices),
+                Triple(Page.WA_BIZ, "Pembersih WA Bisnis", Icons.Filled.CleaningServices),
                 Triple(Page.SETTINGS, "Setelan", Icons.Filled.Settings),
             ).forEach { (page, label, icon) ->
                 DropdownMenuItem(

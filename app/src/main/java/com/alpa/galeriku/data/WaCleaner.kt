@@ -1,7 +1,7 @@
 package com.alpa.galeriku.data
 
 /** Satu aplikasi WhatsApp: nama dan awalan folder media-nya (RELATIVE_PATH di MediaStore). */
-class WaSource(val label: String, val prefixes: List<String>)
+class WaSource(val label: String, val prefixes: List<String>, val chatsFile: String)
 
 /** Satu kelompok: jenis media (Gambar, Video, ...) dan asalnya (Diterima, Terkirim, Private). */
 class WaGroup(
@@ -37,6 +37,18 @@ object WaCleaner {
             // Lokasi lama (Android 10 ke bawah)
             "WhatsApp Business/Media/",
         ),
+        // Nama file tetap seperti sebelum ada WhatsApp biasa supaya chat yang sudah diimpor tidak hilang.
+        "wa_chats.json",
+    )
+
+    val REGULAR = WaSource(
+        "WhatsApp",
+        listOf(
+            "Android/media/com.whatsapp/WhatsApp/Media/",
+            // Lokasi lama (Android 10 ke bawah)
+            "WhatsApp/Media/",
+        ),
+        "wa_chats_regular.json",
     )
 
     fun analyze(items: List<MediaItem>, source: WaSource): List<WaCategory> {
