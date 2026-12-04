@@ -200,7 +200,7 @@ fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
                 selectedValue = s.viewerBg,
             ) { v -> vm.updateSettings { it.copy(viewerBg = v) } }
             Text(
-                "Gambar transparan tampil di atas kotak catur. Hitam memakai kotak abu gelap, Putih memakai kotak terang. Di penampil juga ada tombol cepat di pojok kanan atas.",
+                "Berguna untuk PNG transparan. Di penampil juga ada tombol cepat di pojok kanan atas.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
