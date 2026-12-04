@@ -92,6 +92,11 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         WaCleaner.analyze(visible, WaCleaner.BUSINESS)
     }
 
+    /** Media WhatsApp biasa per jenis dan asal. Baru dihitung saat pembersih dibuka. */
+    val waRegular: List<WaCategory> by derivedStateOf {
+        WaCleaner.analyze(visible, WaCleaner.REGULAR)
+    }
+
     /** Urutan sesuai pilihan pengguna; yang belum pernah diatur ikut di belakang dengan urutan bawaan. */
     private fun <T> ordered(items: List<T>, prefix: String, nameOf: (T) -> String): List<T> {
         if (albumOrder.isEmpty()) return items

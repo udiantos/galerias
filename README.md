@@ -20,7 +20,7 @@ Aplikasi galeri Android buatan sendiri (Kotlin + Jetpack Compose). Membaca foto 
 - Viewer: ketuk dua kali atau cubit untuk zoom tepat di titik jari, geser ke bawah untuk menutup, geser ke atas untuk info
 - Muncul di menu "Buka dengan" untuk foto dan video dari aplikasi lain (file manager, chat, dll.)
 - Album: atur urutan, ganti sampul (tekan lama album), dan reset ke bawaan kapan saja
-- Pembersih WhatsApp (menu titik tiga): media WhatsApp Business per jenis dan per asal (Diterima / Terkirim / Private), urut terbesar dulu, hapus permanen langsung dari sini; mode Lengkap membaca folder langsung (abaikan .nomedia: stiker, dokumen, dll.), butuh izin Akses semua file
+- Pembersih WhatsApp dan Pembersih WA Bisnis (menu titik tiga, terpisah): media WhatsApp Business per jenis dan per asal (Diterima / Terkirim / Private), urut terbesar dulu, hapus permanen langsung dari sini; mode Lengkap membaca folder langsung (abaikan .nomedia: stiker, dokumen, dll.), butuh izin Akses semua file
 - Cadangan: simpan/pulihkan favorit, album, sampah, urutan, sampul, dan setelan ke file JSON
 
 ## Cara mendapatkan APK (tanpa Android Studio)

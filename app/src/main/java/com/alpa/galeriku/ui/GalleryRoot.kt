@@ -208,10 +208,17 @@ private fun GalleryMain(vm: GalleryViewModel) {
     // Pembersih WhatsApp mode Lengkap (baca folder langsung, abaikan .nomedia).
     var waExtended by rememberSaveable { mutableStateOf(false) }
     var allFiles by remember { mutableStateOf(WaFiles.hasAccess()) }
-    val waExt = remember { WaExtState() }
+    // Pembersih untuk WhatsApp biasa atau WhatsApp Business; masing-masing punya hasil pindai dan daftar chat sendiri.
+    var waBiz by rememberSaveable { mutableStateOf(false) }
+    val waSource = if (waBiz) WaCleaner.BUSINESS else WaCleaner.REGULAR
+    val waExtReg = remember { WaExtState() }
+    val waExtBiz = remember { WaExtState() }
+    val waExt = if (waBiz) waExtBiz else waExtReg
     var extDeleteTarget by remember { mutableStateOf<List<MediaItem>?>(null) }
     // Media per chat (dari ekspor chat WhatsApp).
-    val waChats = remember { WaChatsState() }
+    val waChatsReg = remember { WaChatsState() }
+    val waChatsBiz = remember { WaChatsState() }
+    val waChats = if (waBiz) waChatsBiz else waChatsReg
     var waChatsPage by rememberSaveable { mutableStateOf(false) }
     /** Chat yang dibuka: id chat, -1 = belum terkait chat manapun, null = daftar chat. */
     var waChatSel by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -221,10 +228,10 @@ private fun GalleryMain(vm: GalleryViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allFiles = WaFiles.hasAccess() }
 
     // Pindai folder WhatsApp saat mode Lengkap dibuka (dan setiap kali diminta ulang).
-    LaunchedEffect(tab, waExtended, waChatsPage, allFiles, waExt.version) {
+    LaunchedEffect(tab, waBiz, waExtended, waChatsPage, allFiles, waExt.version) {
         if (tab == Page.WA_CLEANER && waExtended && !waChatsPage && allFiles) {
             try {
-                waExt.scan(context, WaCleaner.BUSINESS)
+                waExt.scan(context, waSource)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 if (waExt.categories == null) waExt.categories = emptyList()
@@ -287,12 +294,14 @@ private fun GalleryMain(vm: GalleryViewModel) {
 
     // Daftar chat yang pernah diimpor dimuat sekali.
     LaunchedEffect(Unit) {
-        waChats.chats = withContext(Dispatchers.IO) { WaChatStore.load(context) }
-        waChats.loaded = true
+        waChatsBiz.chats = withContext(Dispatchers.IO) { WaChatStore.load(context, WaCleaner.BUSINESS) }
+        waChatsBiz.loaded = true
+        waChatsReg.chats = withContext(Dispatchers.IO) { WaChatStore.load(context, WaCleaner.REGULAR) }
+        waChatsReg.loaded = true
     }
 
     // Cocokkan nama file di log chat dengan folder WhatsApp saat halaman media per chat dibuka.
-    LaunchedEffect(tab, waExtended, waChatsPage, allFiles, waChats.chats, waExt.version) {
+    LaunchedEffect(tab, waBiz, waExtended, waChatsPage, allFiles, waChats.chats, waExt.version) {
         if (tab == Page.WA_CLEANER && waExtended && waChatsPage && allFiles &&
             waChats.loaded && waChats.chats.isNotEmpty()
         ) {
@@ -300,7 +309,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
             try {
                 val (totals, unknown) = WaFiles.chatTotals(
                     context,
-                    WaCleaner.BUSINESS,
+                    waSource,
                     WaChatStore.indexOf(waChats.chats),
                 )
                 waChats.totals = totals
@@ -485,13 +494,14 @@ private fun GalleryMain(vm: GalleryViewModel) {
             tab = page
         },
         onOpen = { page ->
-            if (page == Page.WA_CLEANER) {
+            if (page == Page.WA_CLEANER || page == Page.WA_BIZ) {
+                waBiz = page == Page.WA_BIZ
                 waOpen = null
                 waExtended = false
                 waChatsPage = false
                 waChatSel = null
             }
-            tab = page
+            tab = if (page == Page.WA_BIZ) Page.WA_CLEANER else page
         },
     )
 
@@ -614,6 +624,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             val sel = waChatSel
                             if (sel == null) {
                                 WaChatsScreen(
+                                    label = waSource.label,
                                     state = waChats,
                                     allFiles = allFiles,
                                     onBack = { waChatsPage = false },
@@ -627,7 +638,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                                     value = try {
                                         WaFiles.chatItems(
                                             context,
-                                            WaCleaner.BUSINESS,
+                                            waSource,
                                             index,
                                             if (sel < 0) null else sel,
                                         )
@@ -658,6 +669,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         } else if (ref == null) {
                             if (waExtended) {
                                 WaAdvancedScreen(
+                                    label = waSource.label,
                                     ext = waExt,
                                     allFiles = allFiles,
                                     chatCount = waChats.chats.size,
@@ -668,6 +680,8 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             } else {
                                 WaCleanerScreen(
                                     vm = vm,
+                                    label = waSource.label,
+                                    categories = if (waBiz) vm.waBusiness else vm.waRegular,
                                     onBack = { tab = mainTab },
                                     onOpen = { waOpen = it },
                                     onAdvanced = { waExtended = true },
@@ -676,7 +690,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                         } else if (waExtended) {
                             val loaded by produceState<List<MediaItem>?>(null, ref, waExt.version) {
                                 value = try {
-                                    WaFiles.list(context, WaCleaner.BUSINESS, ref.category, ref.sub)
+                                    WaFiles.list(context, waSource, ref.category, ref.sub)
                                 } catch (e: Exception) {
                                     if (e is kotlinx.coroutines.CancellationException) throw e
                                     emptyList()
@@ -704,7 +718,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                                 emptyText = if (snapshot == null) "Memuat…" else "Kosong",
                             )
                         } else {
-                            val cat = vm.waBusiness.firstOrNull { it.key == ref.category }
+                            val cat = (if (waBiz) vm.waBusiness else vm.waRegular).firstOrNull { it.key == ref.category }
                             val group = ref.sub?.let { s -> cat?.groups?.firstOrNull { it.subKey == s } }
                             val list = if (ref.sub != null) group?.items.orEmpty() else cat?.items.orEmpty()
                             // Semua sudah terhapus: kembali ke ringkasan.
@@ -806,7 +820,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                 val snapshot = waChats.chats
                 pendingImport = null
                 scope.launch {
-                    withContext(Dispatchers.IO) { WaChatStore.save(context, snapshot) }
+                    withContext(Dispatchers.IO) { WaChatStore.save(context, waSource, snapshot) }
                     snackbar.showSnackbar("${names.size} file media tercatat untuk \"$name\"")
                 }
             },
@@ -824,7 +838,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     waChats.chats = waChats.chats.filter { it.id != chat.id }
                     val snapshot = waChats.chats
                     chatRemove = null
-                    scope.launch { withContext(Dispatchers.IO) { WaChatStore.save(context, snapshot) } }
+                    scope.launch { withContext(Dispatchers.IO) { WaChatStore.save(context, waSource, snapshot) } }
                 }) { Text("Hapus") }
             },
             dismissButton = { TextButton(onClick = { chatRemove = null }) { Text("Batal") } },
@@ -847,7 +861,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                     extDeleteTarget = null
                     scope.launch {
                         busy = "Menghapus ${targets.size} file…"
-                        val r = WaFiles.delete(context, WaCleaner.BUSINESS, targets) {
+                        val r = WaFiles.delete(context, waSource, targets) {
                             // Galeri dimuat ulang setelah pemindaian ulang selesai.
                             Handler(Looper.getMainLooper()).post { vm.refresh() }
                         }
