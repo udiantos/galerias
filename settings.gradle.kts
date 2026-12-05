@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MyGallery"
+rootProject.name = "Galeriku"
 include(":app")
