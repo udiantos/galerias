@@ -121,37 +121,32 @@ fun AlbumInfoDialog(
     val lines = remember(name, custom, items, favorites, customCover) {
         buildAlbumInfo(ctx, name, custom, items, favorites, customCover)
     }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Info album") },
-        text = {
-            SelectionContainer {
-                Column(
-                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    lines.forEach { line ->
-                        if (line.header) {
+    InfoSheetDialog(title = "Info album", onDismiss = onDismiss) {
+        SelectionContainer {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                lines.forEach { line ->
+                    if (line.header) {
+                        Text(
+                            line.label,
+                            modifier = Modifier.padding(top = 6.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Column {
                             Text(
                                 line.label,
-                                modifier = Modifier.padding(top = 6.dp),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        } else {
-                            Column {
-                                Text(
-                                    line.label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(line.value, style = MaterialTheme.typography.bodyMedium)
-                            }
+                            Text(line.value, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
-    )
+        }
+    }
 }

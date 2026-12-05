@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -319,3 +325,44 @@ class OverlayHost {
 }
 
 val LocalOverlayHost = androidx.compose.runtime.staticCompositionLocalOf<OverlayHost?> { null }
+
+
+/**
+ * Panel info dengan ukuran tetap (lebar : tinggi = 4 : 5). Isi yang panjang bisa digulir di dalamnya,
+ * dan hanya bentuk panelnya yang sedikit transparan (90%), teksnya tetap jelas.
+ */
+@Composable
+fun InfoSheetDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    extraAction: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
+            modifier = Modifier
+                .widthIn(max = 400.dp)
+                .fillMaxWidth(0.88f)
+                .aspectRatio(4f / 5f),
+        ) {
+            Column(Modifier.padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 12.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(16.dp))
+                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    extraAction?.invoke()
+                    TextButton(onClick = onDismiss) { Text("Tutup") }
+                }
+            }
+        }
+    }
+}

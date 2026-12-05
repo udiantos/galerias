@@ -9,6 +9,7 @@ Aplikasi galeri Android buatan sendiri (Kotlin + Jetpack Compose). Membaca foto 
 - Menu judul: Semua (Galeriku), Foto, Video, Album, Sampah; header tanggal menampilkan jumlah item per hari
 - Pilih banyak item (tekan lama); tiap header tanggal punya tombol "Pilih semua" / "Batalkan"
 - Total ukuran file tampil di header daftar, kartu album, hasil pencarian/filter, dan item yang dipilih
+- Info foto/video dan info album tampil di panel berukuran tetap (4:5, sedikit transparan); isi yang panjang bisa digulir
 - Pencarian dengan filter ekstensi (jpg, webp, gif, mp4, …), ikut menghitung jumlah dan ukuran
 - Favorit
 - Tema terang / gelap / AMOLED / ikut sistem

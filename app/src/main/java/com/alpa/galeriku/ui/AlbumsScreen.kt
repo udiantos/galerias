@@ -517,8 +517,9 @@ private fun AlbumCard(
             bytes = bytes,
             cover = cover,
             highlighted = pressed && !reorder,
+            // Tanpa clip di sini: sudut membulat hanya untuk sampul (sudah di AlbumCardBody),
+            // kalau seluruh kartu di-clip, huruf di pojok kiri bawah teks ikut terpotong.
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
                 .then(
                     if (reorder) {
                         Modifier

@@ -49,51 +49,49 @@ fun InfoDialog(item: MediaItem, onDismiss: () -> Unit) {
 
     val hasLocation = remember(tick) { MediaInfo.hasLocationAccess(ctx) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Info") },
-        text = {
-            val l = lines
-            if (l == null) {
-                CircularProgressIndicator()
-            } else {
-                SelectionContainer {
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        l.forEach { line ->
-                            if (line.header) {
-                                Text(
-                                    line.label,
-                                    modifier = Modifier.padding(top = 6.dp),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            } else {
-                                Column {
-                                    Text(
-                                        line.label,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(line.value, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
-        dismissButton = {
+    InfoSheetDialog(
+        title = "Info",
+        onDismiss = onDismiss,
+        extraAction = {
             if (!item.isVideo && !hasLocation) {
                 TextButton(onClick = {
                     locationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
                 }) { Text("Izinkan lokasi") }
             }
         },
-    )
+    ) {
+        val l = lines
+        if (l == null) {
+            CircularProgressIndicator()
+        } else {
+            SelectionContainer {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    l.forEach { line ->
+                        if (line.header) {
+                            Text(
+                                line.label,
+                                modifier = Modifier.padding(top = 6.dp),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Column {
+                                Text(
+                                    line.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(line.value, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Satu pilihan folder tujuan untuk pindah/salin. */
