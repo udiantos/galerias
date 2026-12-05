@@ -1,5 +1,14 @@
 package com.alpa.galeriku.ui
 
+import androidx.compose.foundation.gestures.scrollBy
+import kotlinx.coroutines.delay
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Size
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,13 +104,133 @@ import com.alpa.galeriku.data.MediaItem
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) -> Unit) {
+fun AlbumsScreen(
+    vm: GalleryViewModel,
+    nav: PageNav? = null,
+    onDeleteAlbum: (AlbumRef) -> Unit = {},
+    onOpen: (AlbumRef) -> Unit,
+) {
     var creating by remember { mutableStateOf(false) }
-    var arranging by remember { mutableStateOf(false) }
     var coverTarget by remember { mutableStateOf<AlbumRef?>(null) }
     var menuTarget by remember { mutableStateOf<AlbumMenuTarget?>(null) }
     var infoTarget by remember { mutableStateOf<AlbumRef?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
+
+    // ---- Atur urutan: tekan lama album lalu geser. Dilepas tanpa digeser = menu aksi.
+    val haptic = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
+    var gridOrigin by remember { mutableStateOf(Offset.Zero) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var pointer by remember { mutableStateOf(Offset.Zero) }       // posisi jari di dalam grid
+    var grab by remember { mutableStateOf(Offset.Zero) }          // posisi jari terhadap pojok kartu saat ditekan
+    var startPointer by remember { mutableStateOf(Offset.Zero) }
+    var dragMoved by remember { mutableStateOf(false) }
+    var liveAlbums by remember { mutableStateOf<List<String>?>(null) }   // urutan sementara selama menggeser
+    var liveFolders by remember { mutableStateOf<List<String>?>(null) }
+    var startAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
+    var startFolders by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val shownAlbumNames = vm.displayAlbumNames
+    val shownFolders = vm.displayFolders
+    val albumNames = liveAlbums ?: shownAlbumNames
+    val folderNames = liveFolders ?: shownFolders.map { it.first }
+    val folderItemsByName = remember(shownFolders) { shownFolders.toMap() }
+    val currentAlbums by rememberUpdatedState(shownAlbumNames)
+    val currentFolders by rememberUpdatedState(shownFolders.map { it.first })
+
+    fun openMenu(key: String, bounds: Rect) {
+        val custom = key.startsWith("a:")
+        val name = key.drop(2)
+        val list = if (custom) vm.albumItems(name) else vm.folderItems(name)
+        menuTarget = AlbumMenuTarget(
+            AlbumRef(name, custom), name, list.size, list.sumOf { it.size },
+            vm.coverOf(list, key), key in vm.albumCovers, bounds,
+        )
+    }
+
+    fun updateTarget() {
+        val key = dragKey ?: return
+        val visible = gridState.layoutInfo.visibleItemsInfo
+        val me = visible.firstOrNull { it.key == key } ?: return
+        val center = pointer - grab + Offset(me.size.width / 2f, me.size.height / 2f)
+        val target = visible.firstOrNull {
+            it.key != key && (it.key as? String)?.take(2) == key.take(2) &&
+                center.x >= it.offset.x && center.x < it.offset.x + it.size.width &&
+                center.y >= it.offset.y && center.y < it.offset.y + it.size.height
+        } ?: return
+        val name = key.drop(2)
+        val targetName = (target.key as String).drop(2)
+        val current = (if (key.startsWith("a:")) liveAlbums else liveFolders) ?: return
+        val from = current.indexOf(name)
+        val to = current.indexOf(targetName)
+        if (from < 0 || to < 0) return
+        val moved = current.toMutableList().apply { add(to, removeAt(from)) }
+        if (key.startsWith("a:")) liveAlbums = moved else liveFolders = moved
+    }
+
+    fun endDrag(cancel: Boolean) {
+        val key = dragKey ?: return
+        val al = liveAlbums
+        val fo = liveFolders
+        if (!cancel) {
+            if (!dragMoved) {
+                val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                if (info != null) {
+                    openMenu(
+                        key,
+                        Rect(
+                            Offset(gridOrigin.x + info.offset.x, gridOrigin.y + info.offset.y),
+                            Size(info.size.width.toFloat(), info.size.height.toFloat()),
+                        ),
+                    )
+                }
+            } else if (al != null && fo != null && (al != startAlbums || fo != startFolders)) {
+                vm.setAlbumOrder(al, fo)
+                // Menggeser berarti mengatur urutan sendiri: kembali ke mode Default.
+                if (vm.settings.albumSortBy != 0 || vm.settings.albumSortReverse) {
+                    vm.updateSettings { it.copy(albumSortBy = 0, albumSortReverse = false) }
+                }
+            }
+        }
+        dragKey = null
+        liveAlbums = null
+        liveFolders = null
+        dragMoved = false
+    }
+
+    // Layar ikut bergulir saat jari berada di dekat tepi atas/bawah.
+    LaunchedEffect(dragKey) {
+        if (dragKey == null) return@LaunchedEffect
+        while (true) {
+            val h = gridState.layoutInfo.viewportSize.height
+            val edge = 160f
+            val dy = when {
+                pointer.y < edge -> -((edge - pointer.y) / edge * 28f)
+                pointer.y > h - edge -> (pointer.y - (h - edge)) / edge * 28f
+                else -> 0f
+            }
+            if (dy != 0f) {
+                gridState.scrollBy(dy)
+                updateTarget()
+            }
+            delay(16)
+        }
+    }
+
+    fun dragVisual(key: String): Modifier = Modifier
+        .zIndex(if (dragKey == key) 1f else 0f)
+        .graphicsLayer {
+            if (dragKey == key) {
+                val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                if (info != null) {
+                    translationX = pointer.x - grab.x - info.offset.x
+                    translationY = pointer.y - grab.y - info.offset.y
+                }
+                scaleX = 1.06f
+                scaleY = 1.06f
+                alpha = 0.92f
+            }
+        }
 
     Column(Modifier.fillMaxSize()) {
         PagerFixedBar {
@@ -125,10 +254,12 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                             sortMenu = false
                             vm.updateSettings { it.copy(albumSortReverse = !it.albumSortReverse) }
                         },
+                        canResetOrder = vm.albumOrder.isNotEmpty(),
+                        onResetOrder = {
+                            sortMenu = false
+                            vm.resetAlbumOrder()
+                        },
                     )
-                }
-                IconButton(onClick = { arranging = true }) {
-                    Icon(Icons.Filled.SwapVert, "Atur urutan album")
                 }
                 IconButton(onClick = { creating = true }) {
                     Icon(Icons.Filled.Add, "Album baru")
@@ -139,6 +270,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
         }
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(2),
             contentPadding = PaddingValues(
                 start = 12.dp,
@@ -148,11 +280,50 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = dragKey == null,
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { gridOrigin = it.positionOnScreen() }
+                .pointerInput(Unit) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { pos ->
+                            val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                val k = info.key as? String
+                                k != null && (k.startsWith("a:") || k.startsWith("f:")) &&
+                                    pos.x >= info.offset.x && pos.x < info.offset.x + info.size.width &&
+                                    pos.y >= info.offset.y && pos.y < info.offset.y + info.size.height
+                            }
+                            if (hit != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                dragKey = hit.key as String
+                                grab = pos - Offset(hit.offset.x.toFloat(), hit.offset.y.toFloat())
+                                pointer = pos
+                                startPointer = pos
+                                dragMoved = false
+                                startAlbums = currentAlbums
+                                startFolders = currentFolders
+                                liveAlbums = currentAlbums
+                                liveFolders = currentFolders
+                            }
+                        },
+                        onDrag = { change, amount ->
+                            if (dragKey != null) {
+                                change.consume()
+                                pointer += amount
+                                if (!dragMoved && (pointer - startPointer).getDistance() > viewConfiguration.touchSlop) {
+                                    dragMoved = true
+                                }
+                                if (dragMoved) updateTarget()
+                            }
+                        },
+                        onDragEnd = { endDrag(false) },
+                        onDragCancel = { endDrag(true) },
+                    )
+                },
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Tekan lama album untuk ganti sampul atau melihat info album. Ikon urut di pojok kanan atas untuk memilih cara mengurutkan, ikon panah atas-bawah untuk mengatur urutan sendiri.",
+                    "Tekan lama album lalu geser untuk memindahkannya. Lepas tanpa menggeser untuk menu (ganti sampul, info, hapus). Ikon urut di pojok kanan atas untuk memilih cara mengurutkan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -168,7 +339,7 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     )
                 }
             }
-            items(vm.displayAlbumNames, key = { "a:$it" }) { name ->
+            items(albumNames, key = { "a:$it" }) { name ->
                 val list = vm.albumItems(name)
                 val key = albumKey(name, true)
                 val bytes = remember(list) { list.sumOf { it.size } }
@@ -178,12 +349,9 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     bytes = bytes,
                     cover = vm.coverOf(list, key),
                     onClick = { onOpen(AlbumRef(name, true)) },
-                    onLongPress = { bounds ->
-                        menuTarget = AlbumMenuTarget(
-                            AlbumRef(name, true), name, list.size, bytes,
-                            vm.coverOf(list, key), key in vm.albumCovers, bounds,
-                        )
-                    },
+                    modifier = dragVisual(key).then(
+                        if (dragKey == key) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                    ),
                 )
             }
 
@@ -194,21 +362,19 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-            items(vm.displayFolders, key = { "f:${it.first}" }) { entry ->
-                val key = albumKey(entry.first, false)
-                val bytes = remember(entry.second) { entry.second.sumOf { it.size } }
+            items(folderNames, key = { "f:$it" }) { name ->
+                val list = folderItemsByName[name].orEmpty()
+                val key = albumKey(name, false)
+                val bytes = remember(list) { list.sumOf { it.size } }
                 AlbumCard(
-                    name = entry.first,
-                    count = entry.second.size,
+                    name = name,
+                    count = list.size,
                     bytes = bytes,
-                    cover = vm.coverOf(entry.second, key),
-                    onClick = { onOpen(AlbumRef(entry.first, false)) },
-                    onLongPress = { bounds ->
-                        menuTarget = AlbumMenuTarget(
-                            AlbumRef(entry.first, false), entry.first, entry.second.size, bytes,
-                            vm.coverOf(entry.second, key), key in vm.albumCovers, bounds,
-                        )
-                    },
+                    cover = vm.coverOf(list, key),
+                    onClick = { onOpen(AlbumRef(name, false)) },
+                    modifier = dragVisual(key).then(
+                        if (dragKey == key) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                    ),
                 )
             }
         }
@@ -227,10 +393,6 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
         )
     }
 
-    if (arranging) {
-        OrderDialog(vm) { arranging = false }
-    }
-
     menuTarget?.let { t ->
         AlbumActionOverlay(
             target = t,
@@ -246,6 +408,10 @@ fun AlbumsScreen(vm: GalleryViewModel, nav: PageNav? = null, onOpen: (AlbumRef) 
             onInfo = {
                 menuTarget = null
                 infoTarget = t.ref
+            },
+            onDelete = {
+                menuTarget = null
+                onDeleteAlbum(t.ref)
             },
         )
     }
@@ -289,7 +455,6 @@ private class AlbumMenuTarget(
     val bounds: Rect,
 )
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCard(
     name: String,
@@ -297,27 +462,18 @@ private fun AlbumCard(
     bytes: Long,
     cover: MediaItem?,
     onClick: () -> Unit,
-    onLongPress: (Rect) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val haptic = LocalHapticFeedback.current
-    var bounds by remember { mutableStateOf(Rect.Zero) }
-
-    Box(Modifier.fillMaxWidth()) {
+    // Tekan lama ditangani oleh grid (geser untuk urut, lepas untuk menu), jadi di sini hanya ketuk biasa.
+    Box(modifier.fillMaxWidth()) {
         AlbumCardBody(
             name = name,
             count = count,
             bytes = bytes,
             cover = cover,
             modifier = Modifier
-                .onGloballyPositioned { bounds = Rect(it.positionOnScreen(), it.size.toSize()) }
                 .clip(RoundedCornerShape(12.dp))
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPress(bounds)
-                    },
-                ),
+                .clickable(onClick = onClick),
         )
     }
 }
@@ -381,6 +537,7 @@ private fun AlbumActionOverlay(
     onPickCover: () -> Unit,
     onResetCover: () -> Unit,
     onInfo: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val density = LocalDensity.current
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -408,6 +565,15 @@ private fun AlbumActionOverlay(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 )
+                // Redup harus menutup sampai dasar layar (termasuk area tombol navigasi), tanpa celah.
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
+                addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                navigationBarColor = android.graphics.Color.TRANSPARENT
+                statusBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    isNavigationBarContrastEnforced = false
+                    isStatusBarContrastEnforced = false
+                }
             }
         }
 
@@ -498,13 +664,14 @@ private fun AlbumActionOverlay(
                         ActionRow(Icons.Filled.Restore, "Kembalikan sampul otomatis", onResetCover)
                     }
                     ActionRow(Icons.Outlined.Info, "Info album", onInfo)
+                    ActionRow(Icons.Filled.Delete, "Hapus album", onDelete, danger = true)
                 }
             }
         }
     }
 }
 
-/** Menu pilihan urutan halaman Album. Mode "Default" = urutan yang diatur sendiri lewat ikon panah atas-bawah. */
+/** Menu pilihan urutan halaman Album. Mode "Default" = urutan yang diatur sendiri dengan menekan lama album lalu menggesernya. */
 @Composable
 private fun AlbumSortMenu(
     expanded: Boolean,
@@ -513,6 +680,8 @@ private fun AlbumSortMenu(
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
     onToggleReverse: () -> Unit,
+    canResetOrder: Boolean,
+    onResetOrder: () -> Unit,
 ) {
     // Pasangan label: (bentuk asli, bentuk dibalik)
     val options = listOf(
@@ -538,11 +707,22 @@ private fun AlbumSortMenu(
             trailingIcon = { if (reverse) Icon(Icons.Filled.Check, null) },
             onClick = onToggleReverse,
         )
+        if (canResetOrder) {
+            DropdownMenuItem(
+                text = { Text("Reset urutan saya") },
+                onClick = onResetOrder,
+            )
+        }
     }
 }
 
 @Composable
-private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+private fun ActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -551,8 +731,16 @@ private fun ActionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
     }
 }
 
@@ -645,125 +833,6 @@ private fun CoverPickerDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-/** Atur urutan album (tombol naik/turun) dan kembalikan ke bawaan. */
-@Composable
-private fun OrderDialog(vm: GalleryViewModel, onDismiss: () -> Unit) {
-    FullScreenDialog(onDismiss) {
-        Column(Modifier.fillMaxSize().systemBarsPadding()) {
-            DialogHeader("Atur album", onDismiss)
-            val names = vm.orderedAlbumNames
-            val folders = vm.orderedFolders
-            LazyColumn(Modifier.weight(1f)) {
-                item {
-                    Text(
-                        "Ketuk panah untuk menaikkan atau menurunkan album. Urutan ini dipakai saat pilihan urut di halaman Album adalah \"Default\".",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                item {
-                    Text(
-                        "Album saya",
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (names.isEmpty()) {
-                    item {
-                        Text(
-                            "Belum ada album buatan sendiri.",
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                itemsIndexed(names, key = { _, n -> "a:$n" }) { i, n ->
-                    OrderRow(
-                        label = n,
-                        detail = "",
-                        canUp = i > 0,
-                        canDown = i < names.lastIndex,
-                        onUp = { vm.moveAlbum(true, n, -1) },
-                        onDown = { vm.moveAlbum(true, n, 1) },
-                    )
-                }
-                item {
-                    Text(
-                        "Folder di perangkat",
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                itemsIndexed(folders, key = { _, e -> "f:${e.first}" }) { i, e ->
-                    OrderRow(
-                        label = e.first,
-                        detail = "${e.second.size} item",
-                        canUp = i > 0,
-                        canDown = i < folders.lastIndex,
-                        onUp = { vm.moveAlbum(false, e.first, -1) },
-                        onDown = { vm.moveAlbum(false, e.first, 1) },
-                    )
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = { vm.resetAlbumOrder() },
-                    enabled = vm.albumOrder.isNotEmpty(),
-                ) { Text("Reset urutan") }
-                TextButton(
-                    onClick = { vm.resetAlbumCovers() },
-                    enabled = vm.albumCovers.isNotEmpty(),
-                ) { Text("Reset sampul") }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = onDismiss) { Text("Selesai") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun OrderRow(
-    label: String,
-    detail: String,
-    canUp: Boolean,
-    canDown: Boolean,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (detail.isNotEmpty()) {
-                Text(
-                    detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        IconButton(onClick = onUp, enabled = canUp) {
-            Icon(Icons.Filled.KeyboardArrowUp, "Naikkan")
-        }
-        IconButton(onClick = onDown, enabled = canDown) {
-            Icon(Icons.Filled.KeyboardArrowDown, "Turunkan")
         }
     }
 }

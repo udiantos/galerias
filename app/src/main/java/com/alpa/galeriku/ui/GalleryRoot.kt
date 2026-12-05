@@ -71,6 +71,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.alpa.galeriku.GalleryViewModel
+import com.alpa.galeriku.data.AlbumDelete
 import com.alpa.galeriku.data.ExternalMedia
 import com.alpa.galeriku.data.ExternalRequest
 import com.alpa.galeriku.data.FileKinds
@@ -240,14 +241,24 @@ private fun GalleryMain(vm: GalleryViewModel) {
         }
     }
 
+    // ---- Hapus album (isi + folder) ----
+    var albumDeleteTarget by remember { mutableStateOf<AlbumRef?>(null) }
+    var albumQueue by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var albumJob by remember { mutableStateOf<AlbumRef?>(null) }
+    var albumJobTotal by remember { mutableStateOf(0) }
+    // Dipanggil dari hasil dialog hapus sistem, supaya penghapusan album bisa lanjut ke kelompok berikutnya.
+    val albumResultRef = remember { arrayOf<(Boolean) -> Unit>({}) }
+
     val deleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
+        val ok = result.resultCode == Activity.RESULT_OK
+        if (ok) {
             vm.onPermanentlyDeleted()
         } else {
             vm.pendingDelete = emptyList()
         }
+        albumResultRef[0](ok)
     }
 
     // Hapus permanen: Android menampilkan dialog konfirmasi bawaan sistem.
@@ -292,6 +303,99 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var renameTarget by remember { mutableStateOf<MediaItem?>(null) }
     var pendingWrite by remember { mutableStateOf<PendingWrite?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+
+    fun openAllFilesSettings() {
+        val uri = Uri.fromParts("package", context.packageName, null)
+        try {
+            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri))
+        } catch (e: Exception) {
+            try {
+                context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (e2: Exception) {
+                // Pengaturan tidak bisa dibuka: biarkan.
+            }
+        }
+    }
+
+    fun forgetAlbum(ref: AlbumRef) {
+        if (ref.custom) vm.deleteAlbum(ref.name) else vm.forgetAlbumMeta(albumKey(ref.name, false))
+    }
+
+    fun finishAlbumDelete(ref: AlbumRef, total: Int) {
+        forgetAlbum(ref)
+        albumJob = null
+        val noAccess = !ref.custom && !WaFiles.hasAccess()
+        scope.launch {
+            val note = if (noAccess) {
+                " Folder kosong masih ada; beri izin “Akses semua file” agar folder ikut terhapus."
+            } else {
+                ""
+            }
+            val r = snackbar.showSnackbar(
+                message = "Album “${ref.name}” dihapus ($total file).$note",
+                actionLabel = if (noAccess) "Beri izin" else null,
+                duration = if (noAccess) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (r == SnackbarResult.ActionPerformed) openAllFilesSettings()
+        }
+    }
+
+    // Tanpa izin akses semua file: hapus lewat dialog sistem, maksimal 500 item per dialog, dilanjutkan otomatis.
+    fun nextAlbumChunk() {
+        val ref = albumJob ?: return
+        if (albumQueue.isEmpty()) {
+            finishAlbumDelete(ref, albumJobTotal)
+            return
+        }
+        val batch = albumQueue.take(500)
+        albumQueue = albumQueue.drop(500)
+        vm.pendingDelete = batch.map { it.id }
+        val request = MediaStore.createDeleteRequest(context.contentResolver, batch.map { it.uri })
+        deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+    }
+
+    albumResultRef[0] = { ok ->
+        if (albumJob != null) {
+            if (ok) {
+                nextAlbumChunk()
+            } else {
+                albumQueue = emptyList()
+                albumJob = null
+                scope.launch { snackbar.showSnackbar("Penghapusan album dihentikan") }
+            }
+        }
+    }
+
+    fun startAlbumDelete(ref: AlbumRef, items: List<MediaItem>) {
+        if (items.isEmpty()) {
+            forgetAlbum(ref)
+            return
+        }
+        if (WaFiles.hasAccess()) {
+            scope.launch {
+                busy = "Menghapus ${items.size} file…"
+                val r = AlbumDelete.withAccess(context, items, removeDirs = !ref.custom) {
+                    Handler(Looper.getMainLooper()).post { vm.refresh() }
+                }
+                vm.pendingDelete = r.deletedIds
+                vm.onPermanentlyDeleted()
+                busy = null
+                if (r.failed == 0) forgetAlbum(ref)
+                val msg = buildString {
+                    append("Album “${ref.name}”: ${r.ok} file dihapus (${fmtSize(context, r.freed)})")
+                    if (!ref.custom && r.dirsRemoved > 0) append(", folder ikut terhapus")
+                    if (!ref.custom && r.dirsKept.isNotEmpty()) append(", folder tersisa karena masih berisi file lain")
+                    if (r.failed > 0) append(", ${r.failed} gagal")
+                }
+                snackbar.showSnackbar(msg)
+            }
+        } else {
+            albumJob = ref
+            albumJobTotal = items.size
+            albumQueue = items
+            nextAlbumChunk()
+        }
+    }
 
     // Daftar chat yang pernah diimpor dimuat sekali.
     LaunchedEffect(Unit) {
@@ -591,7 +695,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                                 subtitle = if (vm.loaded) "${vm.videoItems.size} video" else null,
                                 emptyText = if (vm.loaded) "Belum ada video" else "Memuat…",
                             )
-                            else -> AlbumsScreen(vm, nav = pageNav) { openAlbum = it }
+                            else -> AlbumsScreen(vm, nav = pageNav, onDeleteAlbum = { albumDeleteTarget = it }) { openAlbum = it }
                         }
                       }
                     }
@@ -882,6 +986,71 @@ private fun GalleryMain(vm: GalleryViewModel) {
                 }) { Text("Hapus permanen") }
             },
             dismissButton = { TextButton(onClick = { extDeleteTarget = null }) { Text("Batal") } },
+        )
+    }
+
+    albumDeleteTarget?.let { ref ->
+        val list = if (ref.custom) vm.albumItems(ref.name) else vm.folderItems(ref.name)
+        val bytes = list.sumOf { it.size }
+        val paths = list.map { it.relativePath }.filter { it.isNotBlank() }.distinct()
+        AlertDialog(
+            onDismissRequest = { albumDeleteTarget = null },
+            title = { Text(if (ref.custom) "Hapus album “${ref.name}”?" else "Hapus folder “${ref.name}”?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (ref.custom) {
+                        Text(
+                            "Album berisi ${list.size} item (${fmtSize(context, bytes)}). “Hapus album saja” membuang album ini " +
+                                "dan membiarkan foto/videonya. “Hapus album + isinya” juga menghapus semua file-nya " +
+                                "permanen dari perangkat."
+                        )
+                    } else {
+                        Text(
+                            "${list.size} item (${fmtSize(context, bytes)}) akan dihapus permanen dari penyimpanan, " +
+                                "dan foldernya ikut dihapus. Tidak bisa dipulihkan."
+                        )
+                        if (paths.isNotEmpty()) {
+                            Text(
+                                paths.take(3).joinToString("\n") +
+                                    if (paths.size > 3) "\n+${paths.size - 3} lainnya" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!allFiles) {
+                            Text(
+                                "Izin “Akses semua file” belum diberikan, jadi Android hanya bisa menghapus isinya. " +
+                                    "Folder kosong akan tersisa.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    if (ref.custom) {
+                        TextButton(onClick = {
+                            albumDeleteTarget = null
+                            vm.deleteAlbum(ref.name)
+                        }) { Text("Hapus album saja") }
+                        TextButton(onClick = {
+                            albumDeleteTarget = null
+                            startAlbumDelete(ref, list)
+                        }) { Text("Hapus album + isinya") }
+                    } else {
+                        if (!allFiles) {
+                            TextButton(onClick = { openAllFilesSettings() }) { Text("Beri izin akses") }
+                        }
+                        TextButton(onClick = {
+                            albumDeleteTarget = null
+                            startAlbumDelete(ref, list)
+                        }) { Text("Hapus permanen") }
+                    }
+                    TextButton(onClick = { albumDeleteTarget = null }) { Text("Batal") }
+                }
+            },
         )
     }
 

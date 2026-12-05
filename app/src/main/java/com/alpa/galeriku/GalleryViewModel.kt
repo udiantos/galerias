@@ -293,6 +293,19 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         saveAlbumMeta()
     }
 
+    /** Menyimpan urutan hasil geser: album buatan sendiri dulu, lalu folder perangkat. */
+    fun setAlbumOrder(albumNames: List<String>, folderNames: List<String>) {
+        albumOrder = albumNames.map { "a:$it" } + folderNames.map { "f:$it" }
+        saveAlbumMeta()
+    }
+
+    /** Melupakan urutan dan sampul sebuah album/folder (dipanggil setelah album dihapus). */
+    fun forgetAlbumMeta(key: String) {
+        albumOrder = albumOrder - key
+        albumCovers = albumCovers - key
+        saveAlbumMeta()
+    }
+
     /** Sampul yang dipakai: pilihan pengguna (kalau masih ada di album), kalau tidak foto pertama. */
     fun coverOf(items: List<MediaItem>, key: String): MediaItem? {
         val id = albumCovers[key]

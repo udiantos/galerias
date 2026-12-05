@@ -208,20 +208,35 @@ fun SettingsScreen(vm: GalleryViewModel, onBack: (() -> Unit)? = null) {
 
             SectionHeader("Album")
             Text(
-                "Urutan dan sampul album diatur dari tab Album. Di sini kamu bisa mengembalikannya ke bawaan.",
+                "Urutan diatur dengan menekan lama album lalu menggesernya; sampul lewat menu tekan lama. Di sini kamu bisa mengembalikan semuanya ke bawaan.",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val confirmResetCovers = remember { androidx.compose.runtime.mutableStateOf(false) }
             Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
                     onClick = { vm.resetAlbumOrder() },
                     enabled = vm.albumOrder.isNotEmpty(),
                 ) { Text("Reset urutan") }
                 TextButton(
-                    onClick = { vm.resetAlbumCovers() },
+                    onClick = { confirmResetCovers.value = true },
                     enabled = vm.albumCovers.isNotEmpty(),
-                ) { Text("Reset sampul") }
+                ) { Text("Reset semua sampul") }
+            }
+            if (confirmResetCovers.value) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmResetCovers.value = false },
+                    title = { Text("Reset semua sampul?") },
+                    text = { Text("Semua sampul yang kamu pilih sendiri dikembalikan ke sampul otomatis. Foto tidak berubah.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmResetCovers.value = false
+                            vm.resetAlbumCovers()
+                        }) { Text("Reset") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmResetCovers.value = false }) { Text("Batal") } },
+                )
             }
 
             SectionHeader("Cadangan data")

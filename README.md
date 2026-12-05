@@ -55,3 +55,6 @@ Hasil: `app/build/outputs/apk/debug/app-release.apk`
 - Saat memilih item, tiap header tanggal punya tombol "Pilih semua" / "Batalkan" untuk seluruh item di tanggal itu
 - Judul halaman (Galeriku/Foto/Video/Album) berganti langsung saat geser antar halaman, tanpa animasi pudar
 - Media per chat (Pembersih WhatsApp › Tingkat lanjut): impor ekspor chat WhatsApp (.txt atau .zip, dengan media); nama file lampiran dicocokkan dengan folder WhatsApp sehingga terlihat media milik chat mana, lengkap dengan jumlah dan ukuran, dan bisa dihapus per chat. Yang disimpan hanya nama file, bukan isi pesan
+- Album: tekan lama lalu geser untuk mengatur urutan (tombol atur urutan dihapus); lepas tanpa geser = menu (ganti sampul, info, hapus album)
+- Hapus album: isi album dihapus permanen dan foldernya ikut terhapus (butuh izin akses semua file untuk menghapus foldernya); album buatan sendiri bisa "hapus album saja" atau "+ isinya"
+- Redup menu album kini menutup sampai dasar layar
