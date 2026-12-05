@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -68,11 +69,11 @@ private val SegmentColors = listOf(
     Color(0xFFF2A93B), // kuning kunyit
     Color(0xFFE8618C), // merah muda
 )
-private val PhotoColor = Color(0xFF5B8DEF)
-private val VideoColor = Color(0xFFE8618C)
+internal val PhotoColor = Color(0xFF5B8DEF)
+internal val VideoColor = Color(0xFFE8618C)
 private val DeviceColor = Color(0xFF8E6CEF)
 
-private val MonthNames = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+internal val MonthNames = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
 
 /** Daftar yang bisa dibuka dari kartu saran: video besar atau screenshot. */
 object StatsList {
@@ -83,7 +84,7 @@ object StatsList {
         if (key == BIG_VIDEOS) MediaStats.bigVideos(all) else MediaStats.screenshots(all)
 }
 
-private fun pct(part: Long, total: Long): String {
+internal fun pct(part: Long, total: Long): String {
     if (total <= 0 || part <= 0) return "0%"
     val p = part * 100.0 / total
     return if (p < 0.1) "<0,1%" else String.format(Locale.getDefault(), "%.1f%%", p)
@@ -213,7 +214,7 @@ fun StatsStrip(items: List<MediaItem>, sizeText: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LegendDot(color: Color, size: androidx.compose.ui.unit.Dp = 8.dp) {
+internal fun LegendDot(color: Color, size: androidx.compose.ui.unit.Dp = 8.dp) {
     Box(Modifier.size(size).clip(CircleShape).background(color))
 }
 
@@ -230,6 +231,8 @@ fun StatsScreen(
     onOpenAlbum: (AlbumRef) -> Unit,
     onOpenViewer: (List<MediaItem>, Int) -> Unit,
     onOpenPage: (Int) -> Unit,
+    /** Buka halaman Aktivitas; 0 = tab Masuk, 1 = tab Dihapus. */
+    onOpenActivity: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -282,6 +285,8 @@ fun StatsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item { HeroCard(s) }
+                item { NewItemsCard(items, onOpenActivity) }
+                item { DeletedCard(vm, onOpenActivity) }
                 item { TilesRow(s, vm, onOpenPage) }
                 item { DeviceCard(s) }
                 item { SuggestionCard(s, onOpenList, onOpenPage) }
@@ -298,14 +303,20 @@ fun StatsScreen(
 // ---------------------------------------------------------------- Kartu
 
 @Composable
-private fun CardBox(
+internal fun CardBox(
     title: String,
     trailing: String? = null,
+    onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(16.dp), color = scheme.surfaceVariant.copy(alpha = 0.5f)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(16.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (trailing != null) {
@@ -566,7 +577,7 @@ private fun SuggestionCard(s: MediaStats, onOpenList: (String) -> Unit, onOpenPa
 }
 
 @Composable
-private fun BarRow(label: String, labelWidth: androidx.compose.ui.unit.Dp, fraction: Float, color: Color, value: String, valueWidth: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+internal fun BarRow(label: String, labelWidth: androidx.compose.ui.unit.Dp, fraction: Float, color: Color, value: String, valueWidth: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -753,6 +764,120 @@ private fun RecordsCard(s: MediaStats) {
                 Text(k, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                 Text(v, style = MaterialTheme.typography.bodyMedium)
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Aktivitas
+
+internal fun startOfDayMs(daysAgo: Long): Long =
+    LocalDate.now().minusDays(daysAgo).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+/** "Hari ini 14:05", "Kemarin 20:03", atau "3 Des 09:41". */
+internal fun fmtWhen(ms: Long): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val t = java.time.Instant.ofEpochMilli(ms).atZone(zone)
+    val today = LocalDate.now(zone)
+    val time = String.format(Locale.getDefault(), "%02d:%02d", t.hour, t.minute)
+    return when (t.toLocalDate()) {
+        today -> "Hari ini $time"
+        today.minusDays(1) -> "Kemarin $time"
+        else -> "${t.dayOfMonth} ${MonthNames[t.monthValue - 1]} $time"
+    }
+}
+
+/** Foto dan video yang baru masuk (berdasarkan tanggal ditambahkan, bukan tanggal ambil). */
+@Composable
+private fun NewItemsCard(items: List<MediaItem>, onOpenActivity: (Int) -> Unit) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val info = remember(items) {
+        val today = startOfDayMs(0)
+        val week = startOfDayMs(6)
+        var tc = 0
+        var ts = 0L
+        var wc = 0
+        val latest = ArrayList<MediaItem>()
+        for (m in items) {
+            if (m.addedMs >= week) {
+                wc++
+                if (m.addedMs >= today) {
+                    tc++
+                    ts += m.size
+                }
+            }
+        }
+        // 6 terbaru untuk pratinjau: urut tanggal masuk.
+        items.asSequence().filter { it.addedMs >= week }.sortedByDescending { it.addedMs }.take(6).forEach { latest.add(it) }
+        Triple(tc to ts, wc, latest)
+    }
+    val (today, weekCount, latest) = info
+    CardBox("Baru masuk", "lihat semua", onClick = { onOpenActivity(0) }) {
+        Text(
+            if (today.first == 0) "Belum ada item baru hari ini" else "${fmtCount(today.first)} item hari ini · ${fmtSize(ctx, today.second)}",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            "${fmtCount(weekCount)} item dalam 7 hari terakhir",
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+        if (latest.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                latest.forEach { m ->
+                    val request = remember(m.id) { thumbRequest(ctx, m, 128) }
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(8.dp)),
+                    )
+                }
+                // Jaga lebar tiap thumbnail tetap saat item kurang dari 6.
+                repeat(6 - latest.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** Ringkasan riwayat penghapusan; rinciannya ada di halaman Aktivitas. */
+@Composable
+private fun DeletedCard(vm: GalleryViewModel, onOpenActivity: (Int) -> Unit) {
+    val ctx = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val entries = vm.deletions
+    val (totalCount, totalBytes) = vm.deletionTotals
+    val today = remember(entries) {
+        val start = startOfDayMs(0)
+        var n = 0
+        var b = 0L
+        for (e in entries) {
+            if (e.ts >= start && com.alpa.galeriku.data.DeletionEntry.freesSpace(e.how)) {
+                n += e.n
+                b += e.size
+            }
+        }
+        n to b
+    }
+    CardBox("Riwayat penghapusan", "lihat semua", onClick = { onOpenActivity(1) }) {
+        if (entries.isEmpty() && totalCount == 0L) {
+            Text(
+                "Belum ada penghapusan yang tercatat.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                if (today.first == 0) "Tidak ada yang dihapus hari ini" else
+                    "${fmtCount(today.first)} file dihapus hari ini · ${fmtSize(ctx, today.second)} dibebaskan",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                "Sejak dicatat: ${fmtCount(totalCount.toInt())} file · ${fmtSize(ctx, totalBytes)} dibebaskan",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
         }
     }
 }

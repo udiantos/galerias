@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.alpa.galeriku.data.ActivityStore
 import com.alpa.galeriku.data.AppSettings
+import com.alpa.galeriku.data.DeletionEntry
 import com.alpa.galeriku.data.Backup
 import com.alpa.galeriku.data.WaCategory
 import com.alpa.galeriku.data.WaCleaner
@@ -23,6 +25,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executors
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** Kunci unik album untuk urutan dan sampul: "a:" = album buatan sendiri, "f:" = folder perangkat. */
 fun albumKey(name: String, custom: Boolean): String = (if (custom) "a:" else "f:") + name
@@ -31,6 +34,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = MediaRepository(app)
     private val store = LocalStore(app)
+    private val activity = ActivityStore(app)
 
     // Satu thread khusus untuk menulis ke penyimpanan, supaya UI tidak ikut tertahan.
     private val ioScope = CoroutineScope(
@@ -55,6 +59,19 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var albumCovers by mutableStateOf<Map<String, Long>>(store.loadAlbumCovers())
         private set
+
+    /** Riwayat penghapusan, terbaru dulu. */
+    var deletions by mutableStateOf<List<DeletionEntry>>(activity.entries())
+        private set
+
+    /** (jumlah file, ukuran) yang pernah dibebaskan sejak dicatat. */
+    var deletionTotals by mutableStateOf(activity.totals())
+        private set
+
+    private fun syncActivity() {
+        deletions = activity.entries()
+        deletionTotals = activity.totals()
+    }
 
     /** id media yang sedang menunggu konfirmasi hapus permanen dari sistem Android. */
     var pendingDelete: List<Long> = emptyList()
@@ -158,9 +175,15 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         if (manual) refreshing = true
         refreshJob = viewModelScope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { repo.load() }
+                val list = withContext(Dispatchers.IO) {
+                    val l = repo.load()
+                    // Id yang hilang sejak pemuatan terakhir dicatat sebagai "dihapus di luar Galeriku".
+                    activity.detectAndRecord(l, System.currentTimeMillis())
+                    l
+                }
                 media = list
                 loaded = true
+                syncActivity()
                 prune(list)
             } finally {
                 if (gen == refreshGen) refreshing = false
@@ -333,11 +356,15 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moveToTrash(items: List<MediaItem>) {
         val now = System.currentTimeMillis()
+        activity.record(items, DeletionEntry.TRASH, now)
+        syncActivity()
         trash = trash + items.associate { it.id to now }
         run { val v = trash; persist { store.saveTrash(v) } }
     }
 
     fun restore(items: List<MediaItem>) {
+        activity.removeTrash(items.map { it.id }.toSet())
+        syncActivity()
         trash = trash - items.map { it.id }.toSet()
         run { val v = trash; persist { store.saveTrash(v) } }
     }
@@ -356,6 +383,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         pendingDelete = emptyList()
         if (gone.isEmpty()) return
 
+        activity.record(media.filter { it.id in gone }, DeletionEntry.PERMANENT, System.currentTimeMillis())
+        activity.forget(gone)
+        syncActivity()
+
         media = media.filter { it.id !in gone }
         trash = trash - gone
         favorites = favorites - gone
@@ -364,6 +395,27 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         run { val v = favorites; persist { store.saveFavorites(v) } }
         run { val v = albums; persist { store.saveAlbums(v) } }
         refresh()
+    }
+
+    // ---------------- Riwayat penghapusan ----------------
+
+    /** Hapus permanen dari Pembersih WhatsApp (tingkat lanjut): file dihapus langsung, tanpa dialog sistem. */
+    fun logCleanerDelete(items: List<MediaItem>, ok: Int, freed: Long) {
+        if (ok <= 0) return
+        val now = System.currentTimeMillis()
+        activity.forget(items.map { it.id })
+        if (ok == items.size) {
+            activity.record(items, DeletionEntry.CLEANER, now)
+        } else {
+            // Tidak diketahui file mana yang gagal, jadi dicatat sebagai satu baris gabungan.
+            activity.recordAggregate(ok, freed, "WhatsApp", DeletionEntry.CLEANER, now)
+        }
+        syncActivity()
+    }
+
+    fun clearDeletionLog() {
+        activity.clear()
+        syncActivity()
     }
 
     // ---------------- Pengaturan ----------------
@@ -375,10 +427,14 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Cadangan ----------------
 
-    fun exportBackup(): String = Backup.toJson(
-        BackupData(favorites, albums, trash, settings, albumOrder, albumCovers),
-        media,
-    )
+    fun exportBackup(): String {
+        val base = Backup.toJson(
+            BackupData(favorites, albums, trash, settings, albumOrder, albumCovers),
+            media,
+        )
+        // Riwayat penghapusan ikut disimpan supaya tidak hilang saat aplikasi dipasang ulang.
+        return JSONObject(base).put("activity", activity.toJson()).toString()
+    }
 
     /**
      * Menggabungkan isi file cadangan ke data sekarang (favorit, album, dan sampah digabung;
@@ -394,6 +450,14 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         for ((name, ids) in d.albums) merged[name] = ((merged[name] ?: emptyList()) + ids).distinct()
         albums = merged
         trash = d.trash + trash
+        try {
+            JSONObject(json).optJSONObject("activity")?.let {
+                activity.mergeFrom(it)
+                syncActivity()
+            }
+        } catch (e: Exception) {
+            // Riwayat rusak: bagian lain cadangan tetap dipulihkan.
+        }
         d.settings?.let { settings = it }
         if (d.albumOrder.isNotEmpty()) albumOrder = d.albumOrder
         albumCovers = albumCovers + d.albumCovers

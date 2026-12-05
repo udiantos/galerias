@@ -67,6 +67,8 @@ object Page {
     const val WA_BIZ = 8
     /** Ringkasan media: total, porsi foto/video, format, folder, dan saran pembersihan. */
     const val STATS = 9
+    /** Aktivitas: item yang baru masuk dan riwayat penghapusan. */
+    const val ACTIVITY = 10
 }
 
 /** current = halaman aktif; onSelect = pindah halaman utama; onOpen = buka halaman sekunder (ada tombol kembali). */

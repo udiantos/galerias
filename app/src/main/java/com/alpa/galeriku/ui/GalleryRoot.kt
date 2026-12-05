@@ -216,6 +216,8 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var openAlbum by remember { mutableStateOf<AlbumRef?>(null) }
     // Daftar yang dibuka dari halaman Ringkasan (StatsList.BIG_VIDEOS / SCREENSHOTS); null = halaman Ringkasan sendiri.
     var statsList by remember { mutableStateOf<String?>(null) }
+    // Tab halaman Aktivitas: 0 = Masuk, 1 = Dihapus.
+    var activityTab by rememberSaveable { mutableIntStateOf(0) }
     var pickerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var waOpen by remember { mutableStateOf<WaRef?>(null) }
     // Pembersih WhatsApp mode Lengkap (baca folder langsung, abaikan .nomedia).
@@ -587,6 +589,10 @@ private fun GalleryMain(vm: GalleryViewModel) {
     ) {
         waChatsPage = false
     }
+    // Aktivitas: kembali ke Ringkasan.
+    BackHandler(enabled = openAlbum == null && tab == Page.ACTIVITY) {
+        tab = Page.STATS
+    }
     // Ringkasan media: dari daftar (video besar / screenshot) kembali ke ringkasan.
     BackHandler(enabled = openAlbum == null && tab == Page.STATS && statsList != null) {
         statsList = null
@@ -864,6 +870,13 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             )
                         }
                     }
+                    tab == Page.ACTIVITY -> ActivityScreen(
+                        vm = vm,
+                        tab = activityTab,
+                        onTab = { activityTab = it },
+                        onBack = { tab = Page.STATS },
+                        onOpenViewer = { list, index -> viewer = ViewerRequest(list, index, false) },
+                    )
                     tab == Page.STATS -> {
                         val key = statsList
                         if (key == null) {
@@ -874,6 +887,10 @@ private fun GalleryMain(vm: GalleryViewModel) {
                                 onOpenAlbum = { openAlbum = it },
                                 onOpenViewer = { list, index -> viewer = ViewerRequest(list, index, false) },
                                 onOpenPage = { pageNav.onOpen(it) },
+                                onOpenActivity = {
+                                    activityTab = it
+                                    pageNav.onOpen(Page.ACTIVITY)
+                                },
                             )
                         } else {
                             val source = vm.visible
@@ -1023,6 +1040,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                             Handler(Looper.getMainLooper()).post { vm.refresh() }
                         }
                         busy = null
+                        vm.logCleanerDelete(targets, r.ok, r.freed)
                         waExt.version++
                         snackbar.showSnackbar(
                             "${r.ok} file dihapus (${fmtSize(context, r.freed)})" +
