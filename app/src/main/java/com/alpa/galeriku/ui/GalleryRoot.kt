@@ -214,6 +214,8 @@ private fun GalleryMain(vm: GalleryViewModel) {
     var expiredAsked by rememberSaveable { mutableStateOf(false) }
     var viewer by remember { mutableStateOf<ViewerRequest?>(null) }
     var openAlbum by remember { mutableStateOf<AlbumRef?>(null) }
+    // Daftar yang dibuka dari halaman Ringkasan (StatsList.BIG_VIDEOS / SCREENSHOTS); null = halaman Ringkasan sendiri.
+    var statsList by remember { mutableStateOf<String?>(null) }
     var pickerItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var waOpen by remember { mutableStateOf<WaRef?>(null) }
     // Pembersih WhatsApp mode Lengkap (baca folder langsung, abaikan .nomedia).
@@ -585,11 +587,16 @@ private fun GalleryMain(vm: GalleryViewModel) {
     ) {
         waChatsPage = false
     }
+    // Ringkasan media: dari daftar (video besar / screenshot) kembali ke ringkasan.
+    BackHandler(enabled = openAlbum == null && tab == Page.STATS && statsList != null) {
+        statsList = null
+    }
     // Dari Favorit/Sampah/Setelan kembali ke halaman utama; dari Foto/Video/Album kembali ke Semua.
     BackHandler(
         enabled = openAlbum == null &&
             (
                 tab == Page.FAVORITES || tab == Page.TRASH || tab == Page.SETTINGS ||
+                    (tab == Page.STATS && statsList == null) ||
                     (tab == Page.WA_CLEANER && waOpen == null && !waExtended)
                 ),
     ) { tab = mainTab }
@@ -685,6 +692,7 @@ private fun GalleryMain(vm: GalleryViewModel) {
                                 nav = pageNav,
                                 subtitle = if (vm.loaded) "${vm.visible.size} item" else null,
                                 emptyText = if (vm.loaded) "Belum ada foto atau video" else "Memuat…",
+                                onStats = { pageNav.onOpen(Page.STATS) },
                             )
                             Page.PHOTOS -> MediaScreen(
                                 title = "Foto",
@@ -852,6 +860,35 @@ private fun GalleryMain(vm: GalleryViewModel) {
                                 actions = cleanerActions,
                                 cleaner = true,
                                 onBack = { waOpen = null },
+                                emptyText = "Kosong",
+                            )
+                        }
+                    }
+                    tab == Page.STATS -> {
+                        val key = statsList
+                        if (key == null) {
+                            StatsScreen(
+                                vm = vm,
+                                onBack = { tab = mainTab },
+                                onOpenList = { statsList = it },
+                                onOpenAlbum = { openAlbum = it },
+                                onOpenViewer = { list, index -> viewer = ViewerRequest(list, index, false) },
+                                onOpenPage = { pageNav.onOpen(it) },
+                            )
+                        } else {
+                            val source = vm.visible
+                            val list = remember(source, key) { StatsList.items(key, source) }
+                            // Semua sudah dihapus: kembali ke ringkasan.
+                            LaunchedEffect(list.isEmpty(), vm.loaded) {
+                                if (vm.loaded && list.isEmpty()) statsList = null
+                            }
+                            MediaScreen(
+                                title = StatsList.title(key),
+                                items = list,
+                                vm = vm,
+                                actions = cleanerActions,
+                                cleaner = true,
+                                onBack = { statsList = null },
                                 emptyText = "Kosong",
                             )
                         }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Delete
@@ -64,6 +65,8 @@ object Page {
     const val WA_CLEANER = 7
     /** Pembersih WhatsApp Business (memakai layar yang sama dengan WA_CLEANER). */
     const val WA_BIZ = 8
+    /** Ringkasan media: total, porsi foto/video, format, folder, dan saran pembersihan. */
+    const val STATS = 9
 }
 
 /** current = halaman aktif; onSelect = pindah halaman utama; onOpen = buka halaman sekunder (ada tombol kembali). */
@@ -154,6 +157,7 @@ fun PageMoreMenu(
             listOf(
                 Triple(Page.FAVORITES, "Favorit", Icons.Filled.Favorite),
                 Triple(Page.TRASH, "Sampah", Icons.Filled.Delete),
+                Triple(Page.STATS, "Ringkasan media", Icons.Filled.BarChart),
                 Triple(Page.WA_CLEANER, "Pembersih WhatsApp", Icons.Filled.CleaningServices),
                 Triple(Page.WA_BIZ, "Pembersih WA Bisnis", Icons.Filled.CleaningServices),
                 Triple(Page.SETTINGS, "Setelan", Icons.Filled.Settings),

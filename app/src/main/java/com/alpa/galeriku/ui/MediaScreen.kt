@@ -151,7 +151,7 @@ class DisplayData(val entries: List<GridEntry>, val media: List<MediaItem>) {
 
 private const val BIG_BYTES = 10L * 1024 * 1024
 
-private fun isScreenshot(m: MediaItem): Boolean =
+internal fun isScreenshot(m: MediaItem): Boolean =
     m.folder.contains("screenshot", ignoreCase = true) ||
         m.relativePath.contains("screenshot", ignoreCase = true) ||
         m.name.startsWith("Screenshot", ignoreCase = true)
@@ -287,6 +287,8 @@ fun MediaScreen(
     emptyText: String = "Belum ada foto",
     onBack: (() -> Unit)? = null,
     nav: PageNav? = null,
+    /** Kalau diisi (halaman Semua), baris jumlah/ukuran jadi kartu ringkas dengan stack bar yang membuka halaman Ringkasan. */
+    onStats: (() -> Unit)? = null,
     topActions: @Composable RowScope.() -> Unit = {},
 ) {
     var selected by remember { mutableStateOf(setOf<Long>()) }
@@ -714,7 +716,9 @@ fun MediaScreen(
                 )
             }
         }
-        if (infoLine != null) {
+        if (infoLine != null && onStats != null && !searching && items.isNotEmpty()) {
+            StatsStrip(items, totalSizeText, onStats)
+        } else if (infoLine != null) {
             Text(
                 infoLine,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
