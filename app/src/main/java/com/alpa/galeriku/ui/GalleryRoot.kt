@@ -125,11 +125,19 @@ fun GalleryRoot(
         if (granted && externalItem == null) vm.refresh()
     }
 
+    val overlayHost = remember { OverlayHost() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when {
-            externalItem != null -> ExternalViewer(vm, externalItem, onExternalDone)
-            granted -> GalleryMain(vm)
-            else -> PermissionScreen(onGrant = { permissionLauncher.launch(mediaPermissions()) })
+        CompositionLocalProvider(LocalOverlayHost provides overlayHost) {
+            Box(Modifier.fillMaxSize()) {
+                when {
+                    externalItem != null -> ExternalViewer(vm, externalItem, onExternalDone)
+                    granted -> GalleryMain(vm)
+                    else -> PermissionScreen(onGrant = { permissionLauncher.launch(mediaPermissions()) })
+                }
+                // Lapisan layar penuh (menu album) di atas semua halaman.
+                val overlay = overlayHost.content
+                if (overlay != null) overlay()
+            }
         }
     }
 }

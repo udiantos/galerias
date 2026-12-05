@@ -303,3 +303,19 @@ fun AlbumPickerDialog(
         dismissButton = { TextButton(onClick = { onDone(null) }) { Text("Batal") } },
     )
 }
+
+
+/**
+ * Tempat menggambar lapisan layar penuh (misalnya menu album) di akar aplikasi, di atas semua halaman,
+ * supaya redupnya menutup seluruh layar tanpa jendela Dialog terpisah.
+ */
+class OverlayHost {
+    private val state = androidx.compose.runtime.mutableStateOf<(@Composable () -> Unit)?>(null)
+    var content: (@Composable () -> Unit)?
+        get() = state.value
+        set(value) {
+            state.value = value
+        }
+}
+
+val LocalOverlayHost = androidx.compose.runtime.staticCompositionLocalOf<OverlayHost?> { null }

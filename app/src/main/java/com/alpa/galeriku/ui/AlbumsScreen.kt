@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,6 +71,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,11 +88,9 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toSize
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -232,6 +233,9 @@ fun AlbumsScreen(
             TopAppBar(
                 title = { Text("Atur urutan") },
                 actions = {
+                    if (vm.albumOrder.isNotEmpty()) {
+                        TextButton(onClick = { vm.resetAlbumOrder() }) { Text("Reset") }
+                    }
                     TextButton(onClick = { reorderMode = false }) { Text("Selesai") }
                 },
             )
@@ -274,6 +278,7 @@ fun AlbumsScreen(
         )
         }
 
+        val gridContent: @Composable () -> Unit = {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(2),
@@ -392,6 +397,16 @@ fun AlbumsScreen(
                 )
             }
         }
+        }
+        if (reorderMode) {
+            gridContent()
+        } else {
+            PullToRefreshBox(
+                isRefreshing = vm.refreshing,
+                onRefresh = { vm.refresh(manual = true) },
+                modifier = Modifier.fillMaxSize(),
+            ) { gridContent() }
+        }
     }
 
     if (creating) {
@@ -407,28 +422,37 @@ fun AlbumsScreen(
         )
     }
 
-    menuTarget?.let { t ->
-        AlbumActionOverlay(
-            target = t,
-            onDismiss = { menuTarget = null },
-            onPickCover = {
-                menuTarget = null
-                coverTarget = t.ref
-            },
-            onResetCover = {
-                menuTarget = null
-                vm.clearAlbumCover(albumKey(t.ref.name, t.ref.custom))
-            },
-            onInfo = {
-                menuTarget = null
-                infoTarget = t.ref
-            },
-            onDelete = {
-                menuTarget = null
-                onDeleteAlbum(t.ref)
-            },
-        )
+    // Menu album digambar di lapisan akar (GalleryRoot) supaya redupnya menutup seluruh layar.
+    val overlayHost = LocalOverlayHost.current
+    val menuNow = menuTarget
+    val menuOverlay: (@Composable () -> Unit)? = if (menuNow == null) {
+        null
+    } else {
+        @Composable {
+            AlbumActionOverlay(
+                target = menuNow,
+                onDismiss = { menuTarget = null },
+                onPickCover = {
+                    menuTarget = null
+                    coverTarget = menuNow.ref
+                },
+                onResetCover = {
+                    menuTarget = null
+                    vm.clearAlbumCover(albumKey(menuNow.ref.name, menuNow.ref.custom))
+                },
+                onInfo = {
+                    menuTarget = null
+                    infoTarget = menuNow.ref
+                },
+                onDelete = {
+                    menuTarget = null
+                    onDeleteAlbum(menuNow.ref)
+                },
+            )
+        }
     }
+    SideEffect { overlayHost?.content = menuOverlay }
+    DisposableEffect(Unit) { onDispose { overlayHost?.content = null } }
 
     infoTarget?.let { ref ->
         val list = if (ref.custom) vm.albumItems(ref.name) else vm.folderItems(ref.name)
@@ -483,6 +507,8 @@ private fun AlbumCard(
 ) {
     // Ketuk = buka album, tekan lama = menu. Di mode atur urutan keduanya mati; geser ditangani oleh grid.
     val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(modifier.fillMaxWidth().onGloballyPositioned { coords = it }) {
         AlbumCardBody(
@@ -490,6 +516,7 @@ private fun AlbumCard(
             count = count,
             bytes = bytes,
             cover = cover,
+            highlighted = pressed && !reorder,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
                 .then(
@@ -497,6 +524,8 @@ private fun AlbumCard(
                         Modifier
                     } else {
                         Modifier.combinedClickable(
+                            interactionSource = interaction,
+                            indication = null,
                             onClick = onClick,
                             onLongClick = {
                                 val c = coords
@@ -522,6 +551,7 @@ private fun AlbumCardBody(
     bytes: Long,
     cover: MediaItem?,
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
 ) {
     Column(modifier.fillMaxWidth()) {
         Box(
@@ -545,6 +575,10 @@ private fun AlbumCardBody(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            // Sorotan saat ditekan: hanya di sampul, tidak sampai ke teks.
+            if (highlighted) {
+                Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.22f)))
             }
         }
         Text(
@@ -585,34 +619,9 @@ private fun AlbumActionOverlay(
     LaunchedEffect(Unit) { shown = true }
     val progress by animateFloatAsState(if (shown) 1f else 0f, tween(180), label = "albumOverlay")
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        // Redupnya kita gambar sendiri (animasi), jadi redup bawaan dialog dimatikan.
-        val view = LocalView.current
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.apply {
-                setDimAmount(0f)
-                setLayout(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                )
-                // Redup harus menutup sampai dasar layar (termasuk area tombol navigasi), tanpa celah.
-                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
-                addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
-                navigationBarColor = android.graphics.Color.TRANSPARENT
-                statusBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= 29) {
-                    isNavigationBarContrastEnforced = false
-                    isStatusBarContrastEnforced = false
-                }
-            }
-        }
-
+    // Digambar di dalam jendela aplikasi (bukan Dialog) supaya redupnya menutup sampai dasar layar.
+    BackHandler(onBack = onDismiss)
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -639,11 +648,6 @@ private fun AlbumActionOverlay(
                 Modifier
                     .offset { IntOffset(cardX, cardY) }
                     .width(with(density) { cardW.toDp() })
-                    .graphicsLayer {
-                        val s = 1f + 0.04f * progress
-                        scaleX = s
-                        scaleY = s
-                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
