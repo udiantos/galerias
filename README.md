@@ -27,7 +27,8 @@ Aplikasi galeri Android buatan sendiri (Kotlin + Jetpack Compose). Membaca foto 
 
 **Album**
 - Album buatan sendiri (buat, ganti nama, hapus, tambah/keluarkan foto) + folder bawaan perangkat
-- Atur urutan dengan tekan lama lalu geser; lepas tanpa geser untuk membuka menu (ganti sampul, info, hapus album)
+- Tekan lama album untuk menu (ganti sampul, info, hapus album)
+- Atur urutan: ikon urut di pojok kanan atas > Atur urutan, lalu tekan sebentar dan geser album ke posisi baru; ketuk Selesai kalau sudah
 - Hapus album: isi album dihapus permanen dan foldernya ikut terhapus. Album buatan sendiri bisa "hapus album saja" atau "+ isinya"
 
 **Sampah dan penghapusan**

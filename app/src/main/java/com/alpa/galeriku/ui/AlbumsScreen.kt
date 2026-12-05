@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,6 +81,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
@@ -116,7 +118,7 @@ fun AlbumsScreen(
     var infoTarget by remember { mutableStateOf<AlbumRef?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
 
-    // ---- Atur urutan: tekan lama album lalu geser. Dilepas tanpa digeser = menu aksi.
+    // ---- Atur urutan: menu Urut > Atur urutan, lalu tekan sebentar dan geser album. Tekan lama di luar mode ini = menu aksi.
     val haptic = LocalHapticFeedback.current
     val gridState = rememberLazyGridState()
     var gridOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -125,6 +127,9 @@ fun AlbumsScreen(
     var grab by remember { mutableStateOf(Offset.Zero) }          // posisi jari terhadap pojok kartu saat ditekan
     var startPointer by remember { mutableStateOf(Offset.Zero) }
     var dragMoved by remember { mutableStateOf(false) }
+    // Mode atur urutan: dibuka dari menu urut. Di mode ini album bisa digeser; ketuk dan tekan lama (menu) dimatikan.
+    var reorderMode by remember { mutableStateOf(false) }
+    BackHandler(enabled = reorderMode) { reorderMode = false }
     var liveAlbums by remember { mutableStateOf<List<String>?>(null) }   // urutan sementara selama menggeser
     var liveFolders by remember { mutableStateOf<List<String>?>(null) }
     var startAlbums by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -173,18 +178,7 @@ fun AlbumsScreen(
         val al = liveAlbums
         val fo = liveFolders
         if (!cancel) {
-            if (!dragMoved) {
-                val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-                if (info != null) {
-                    openMenu(
-                        key,
-                        Rect(
-                            Offset(gridOrigin.x + info.offset.x, gridOrigin.y + info.offset.y),
-                            Size(info.size.width.toFloat(), info.size.height.toFloat()),
-                        ),
-                    )
-                }
-            } else if (al != null && fo != null && (al != startAlbums || fo != startFolders)) {
+            if (dragMoved && al != null && fo != null && (al != startAlbums || fo != startFolders)) {
                 vm.setAlbumOrder(al, fo)
                 // Menggeser berarti mengatur urutan sendiri: kembali ke mode Default.
                 if (vm.settings.albumSortBy != 0 || vm.settings.albumSortReverse) {
@@ -234,7 +228,14 @@ fun AlbumsScreen(
 
     Column(Modifier.fillMaxSize()) {
         PagerFixedBar {
-        TopAppBar(
+        if (reorderMode) {
+            TopAppBar(
+                title = { Text("Atur urutan") },
+                actions = {
+                    TextButton(onClick = { reorderMode = false }) { Text("Selesai") }
+                },
+            )
+        } else TopAppBar(
             title = { if (nav != null) PageTitle("Album", nav) else Text("Album") },
             actions = {
                 Box {
@@ -253,6 +254,10 @@ fun AlbumsScreen(
                         onToggleReverse = {
                             sortMenu = false
                             vm.updateSettings { it.copy(albumSortReverse = !it.albumSortReverse) }
+                        },
+                        onReorder = {
+                            sortMenu = false
+                            reorderMode = true
                         },
                         canResetOrder = vm.albumOrder.isNotEmpty(),
                         onResetOrder = {
@@ -284,7 +289,8 @@ fun AlbumsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { gridOrigin = it.positionOnScreen() }
-                .pointerInput(Unit) {
+                .pointerInput(reorderMode) {
+                    if (!reorderMode) return@pointerInput
                     detectDragGesturesAfterLongPress(
                         onDragStart = { pos ->
                             val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -323,7 +329,11 @@ fun AlbumsScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Tekan lama album lalu geser untuk memindahkannya. Lepas tanpa menggeser untuk menu (ganti sampul, info, hapus). Ikon urut di pojok kanan atas untuk memilih cara mengurutkan.",
+                    if (reorderMode) {
+                        "Tekan sebentar album lalu geser ke posisi baru. Ketuk Selesai kalau sudah."
+                    } else {
+                        "Tekan lama album untuk menu (ganti sampul, info, hapus). Untuk memindahkan album, pilih Atur urutan di ikon urut pojok kanan atas."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -349,6 +359,8 @@ fun AlbumsScreen(
                     bytes = bytes,
                     cover = vm.coverOf(list, key),
                     onClick = { onOpen(AlbumRef(name, true)) },
+                    onLongPress = { openMenu(key, it) },
+                    reorder = reorderMode,
                     modifier = dragVisual(key).then(
                         if (dragKey == key) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
                     ),
@@ -372,6 +384,8 @@ fun AlbumsScreen(
                     bytes = bytes,
                     cover = vm.coverOf(list, key),
                     onClick = { onOpen(AlbumRef(name, false)) },
+                    onLongPress = { openMenu(key, it) },
+                    reorder = reorderMode,
                     modifier = dragVisual(key).then(
                         if (dragKey == key) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
                     ),
@@ -455,6 +469,7 @@ private class AlbumMenuTarget(
     val bounds: Rect,
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCard(
     name: String,
@@ -462,10 +477,14 @@ private fun AlbumCard(
     bytes: Long,
     cover: MediaItem?,
     onClick: () -> Unit,
+    onLongPress: (Rect) -> Unit,
+    reorder: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    // Tekan lama ditangani oleh grid (geser untuk urut, lepas untuk menu), jadi di sini hanya ketuk biasa.
-    Box(modifier.fillMaxWidth()) {
+    // Ketuk = buka album, tekan lama = menu. Di mode atur urutan keduanya mati; geser ditangani oleh grid.
+    val haptic = LocalHapticFeedback.current
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    Box(modifier.fillMaxWidth().onGloballyPositioned { coords = it }) {
         AlbumCardBody(
             name = name,
             count = count,
@@ -473,7 +492,24 @@ private fun AlbumCard(
             cover = cover,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onClick),
+                .then(
+                    if (reorder) {
+                        Modifier
+                    } else {
+                        Modifier.combinedClickable(
+                            onClick = onClick,
+                            onLongClick = {
+                                val c = coords
+                                if (c != null && c.isAttached) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPress(
+                                        Rect(c.positionOnScreen(), Size(c.size.width.toFloat(), c.size.height.toFloat())),
+                                    )
+                                }
+                            },
+                        )
+                    },
+                ),
         )
     }
 }
@@ -671,7 +707,7 @@ private fun AlbumActionOverlay(
     }
 }
 
-/** Menu pilihan urutan halaman Album. Mode "Default" = urutan yang diatur sendiri dengan menekan lama album lalu menggesernya. */
+/** Menu pilihan urutan halaman Album. Mode "Default" = urutan yang diatur sendiri lewat menu Atur urutan. */
 @Composable
 private fun AlbumSortMenu(
     expanded: Boolean,
@@ -680,6 +716,7 @@ private fun AlbumSortMenu(
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit,
     onToggleReverse: () -> Unit,
+    onReorder: () -> Unit,
     canResetOrder: Boolean,
     onResetOrder: () -> Unit,
 ) {
@@ -702,6 +739,10 @@ private fun AlbumSortMenu(
             )
         }
         HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Atur urutan") },
+            onClick = onReorder,
+        )
         DropdownMenuItem(
             text = { Text("Balik urutan") },
             trailingIcon = { if (reverse) Icon(Icons.Filled.Check, null) },
